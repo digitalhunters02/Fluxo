@@ -1658,3 +1658,25 @@ Loans and investments are not bank accounts in the books: they stay in the bank 
 Updated today at {0} || Atualizado hoje às {0} || Actualizado hoy a las {0}
 Updated {0} at {1} || Atualizado em {0} às {1} || Actualizado el {0} a las {1}
 Balances and transactions update on their own about every hour, at no extra cost. || Saldos e lançamentos se atualizam sozinhos mais ou menos de hora em hora, sem custo extra. || Saldos y movimientos se actualizan solos más o menos cada hora, sin costo extra.
+Group company || Empresa do grupo || Empresa del grupo
+Group company: this invoice became bill {0} in {1}. || Empresa do grupo: esta fatura virou a conta a pagar {0} na {1}. || Empresa del grupo: esta factura se convirtió en la cuenta por pagar {0} en {1}.
+Group company: {0}. || Empresa do grupo: {0}. || Empresa del grupo: {0}.
+{0} paid this bill in full on {1}. || A {0} pagou essa conta inteira em {1}. || {0} pagó esta cuenta completa el {1}.
+{0} paid {1} of {2} on {3}. || A {0} pagou {1} de {2} em {3}. || {0} pagó {1} de {2} el {3}.
+Record the payment here when the money arrives in your bank. || Registre o recebimento aqui quando o dinheiro cair no seu banco. || Registre el cobro aquí cuando el dinero llegue a su banco.
+{0} has not paid it yet. || A {0} ainda não pagou. || {0} todavía no la pagó.
+This bill came from invoice {0} of {1} (group company). Changes are made there. || Esta conta a pagar veio da fatura {0} da {1} (empresa do grupo). As mudanças são feitas lá. || Esta cuenta por pagar vino de la factura {0} de {1} (empresa del grupo). Los cambios se hacen allá.
+The document in the other company was deleted. || O documento na outra empresa foi apagado. || El documento en la otra empresa fue eliminado.
+One ZIP with the trial balance, balance sheet, profit and loss (accrual and cash), general ledger and files to import in QuickBooks or Xero || Um ZIP com balancete, balanço, resultado (competência e caixa), razão e arquivos para importar no QuickBooks ou no Xero || Un ZIP con balance de comprobación, balance general, resultados (devengado y caja), libro mayor y archivos para importar en QuickBooks o Xero
+Accountant package downloaded || Pacote do contador baixado || Paquete del contador descargado
+Accountant package (ZIP) || Pacote do contador (ZIP) || Paquete del contador (ZIP)
+Basis || Regime || Base
+Accrual (by invoice and bill date) || Competência (pela data da fatura e da conta) || Devengado (por fecha de factura y cuenta)
+Cash (by payment date) || Caixa (pela data do pagamento) || Caja (por fecha de pago)
+The bill in the group company already has payments; remove them there first || A conta a pagar na empresa do grupo já tem pagamento; tire o pagamento lá primeiro || La cuenta por pagar en la empresa del grupo ya tiene pagos; quítelos allá primero
+The bill in the group company already has payments; change it there || A conta a pagar na empresa do grupo já tem pagamento; faça a mudança lá || La cuenta por pagar en la empresa del grupo ya tiene pagos; haga el cambio allá
+New accounts found || Contas novas encontradas || Cuentas nuevas encontradas
+Add accounts || Adicionar contas || Agregar cuentas
+Quick charge: get paid by link without building a full invoice || Cobrança rápida: receba por link sem montar uma fatura inteira || Cobro rápido: reciba por enlace sin armar una factura completa
+U.S. payroll: ${0}/year + ${1} per employee per year. Calculates and records payroll and pay stubs, creates the direct-deposit bank file (NACHA), the federal deposit calendar, Forms 941, 940 and W-2, and the 1099-NEC file. || Folha dos EUA: US${0}/ano + US${1} por funcionário por ano. Calcula e lança a folha e os holerites, gera o arquivo de depósito direto para o banco (NACHA), o calendário de depósitos federais, os formulários 941, 940 e W-2 e o arquivo do 1099-NEC. || Nómina de EE. UU.: US${0}/año + US${1} por empleado por año. Calcula y registra la nómina y los recibos, genera el archivo de depósito directo para el banco (NACHA), el calendario de depósitos federales, los formularios 941, 940 y W-2 y el archivo del 1099-NEC.
+U.S. payroll: ${0}/month + ${1} per employee. Calculates and records payroll and pay stubs, creates the direct-deposit bank file (NACHA), the federal deposit calendar, Forms 941, 940 and W-2, and the 1099-NEC file. || Folha dos EUA: US${0}/mês + US${1} por funcionário. Calcula e lança a folha e os holerites, gera o arquivo de depósito direto para o banco (NACHA), o calendário de depósitos federais, os formulários 941, 940 e W-2 e o arquivo do 1099-NEC. || Nómina de EE. UU.: US${0}/mes + US${1} por empleado. Calcula y registra la nómina y los recibos, genera el archivo de depósito directo para el banco (NACHA), el calendario de depósitos federales, los formularios 941, 940 y W-2 y el archivo del 1099-NEC.

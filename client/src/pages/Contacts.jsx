@@ -81,7 +81,7 @@ export default function Contacts({ kind }) {
         <div className="border-b border-slate-100 p-3"><Input className="field max-w-xs" placeholder={t('Search…')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('Search')} /></div>
         <Table head={[t('Name'), t('Email'), t('Phone'), { label: isV ? t('To pay') : t('To receive'), right: true }, '']} empty={t('No contacts.')}>
           {rows.map((c) => (
-            <tr key={c.id} className="hover:bg-slate-50"><td className="td font-medium">{c.name}{c.kind === 'both' && <span className="ml-2 text-xs text-slate-400">{t('customer and vendor')}</span>}</td><td className="td">{c.email}</td><td className="td">{c.phone}</td>
+            <tr key={c.id} className="hover:bg-slate-50"><td className="td font-medium">{c.name}{c.group_slug && <span data-testid="group-contact" className="ml-2 rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-semibold text-brand-700">{t('Group company')}</span>}{c.kind === 'both' && !c.group_slug && <span className="ml-2 text-xs text-slate-400">{t('customer and vendor')}</span>}</td><td className="td">{c.email}</td><td className="td">{c.phone}</td>
               <td className="td num text-right">{money(isV ? c.payable : c.receivable)}</td>
               <td className="td whitespace-nowrap text-right"><button className="text-xs text-brand-700 hover:underline" onClick={() => setStmt(c)}>{t('Statement')}</button>{c.is_1099 && can('purchases', true) && <Link className="ml-3 text-xs text-brand-700 hover:underline" to={`/expenses?pay=${c.id}`}>{t('Pay contractor')}</Link>}
                 {can('sales', true) && <><button className="ml-3 text-xs text-brand-700 hover:underline" onClick={() => setEdit(c)}>{t('Edit')}</button>

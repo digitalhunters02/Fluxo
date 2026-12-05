@@ -32,6 +32,8 @@ import { createV1Router } from './integrations.js';
 import * as agency from './agencyTemplate.js';
 import { assertFeature, requireFeature, hasFeature, featureMap, currentPlan, hasAddon, setPlan, limitFor, nextPlanWithMore, realPlan, publicGates, publicCatalog, publicAddons, FEATURES, PLAN_ORDER, PLAN_PRICES, PAYROLL_ADDON_PRICE, ENTERPRISE_FROM, ENTERPRISE_INCLUDED_COMPANIES, ENTERPRISE_EXTRA_COMPANY } from './plans.js';
 import { registerAccountants, registerAccountantsPublic } from './accountants.js';
+import * as accPack from './accountantPack.js';
+import * as gbill from './groupBilling.js';
 import { cleanPerms, authenticate, requireAuth, can, audit, MODULES, effectivePerms, hashPassword, verifyPassword, createSession, endSession, publicUser, ROLES, rateLimitLogin, clearAttempts, listUsers } from './auth.js';
 import * as twofa from './twofa.js';
 import { applyPreview, blockInPreview, isPlatformOwner } from './owner.js';
@@ -645,10 +647,19 @@ api.get('/doc/:id', wrap((req, res) => {
   const d = acc.loadDoc(id(req));
   if (!d) throw new HttpError(404, 'Document not found');
   gateType(d.type); can(docModule(d.type))(req, res, (e) => { if (e) throw e; });
-  ok(res, d);
+  ok(res, { ...d, group: gbill.info(d) });
 }));
+/** Depois de mexer numa fatura para outra empresa do grupo, acerta a conta a pagar espelho e devolve a fatura atualizada. */
+const groupSynced = (d) => {
+  if (!gbill.enabled() || d?.type !== 'invoice') return d;
+  gbill.syncInvoice(d.id);
+  const n = acc.loadDoc(d.id) || d;
+  return { ...n, group: gbill.info(n) };
+};
+api.post('/doc/:id/group-sync', can('sales', true), wrap((req, res) => { const d = acc.loadDoc(id(req)); if (!d) throw new HttpError(404, 'Document not found'); ok(res, groupSynced(d)); }));
 api.post('/docs/invoice/batch', can('sales', true), requireFeature('batch_invoices'), wrap((req, res) => {
   const ids = acc.batchInvoices(req.body, req.user);
+  for (const i of ids) gbill.syncInvoice(i);
   audit(req, 'create', 'invoice', null, `batch of ${ids.length}`); ok(res, { ids });
 }));
 // Cobrança rápida: o cliente recebe de quem for (serviço, venda ou outro) sem montar uma fatura inteira. Vira uma fatura de uma linha,
@@ -689,21 +700,21 @@ api.post('/docs/:type', (req, res, next) => can(docModule(req.params.type), true
   if (req.params.type === 'invoice') assertInvoiceQuota(1);
   let d = acc.saveDoc({ ...req.body, id: undefined, type: typeParam(req), post: pay ? true : req.body.post }, req.user);
   if (pay) d = acc.addPayment(d.id, { date: pay.date || d.issue_date, amount: d.total, account_id: pay.account_id, method: pay.method || '', ref: pay.ref || '' }, req.user);
-  audit(req, 'create', d.type, d.id, d.number); ok(res, d);
+  audit(req, 'create', d.type, d.id, d.number); ok(res, groupSynced(d));
 }));
 api.put('/doc/:id', wrap((req, res) => {
   const cur = get('SELECT type FROM docs WHERE id=?', id(req));
   if (!cur) throw new HttpError(404, 'Document not found');
   gateType(cur.type); can(docModule(cur.type), true)(req, res, (e) => { if (e) throw e; });
   const d = acc.saveDoc({ ...req.body, id: id(req), type: cur.type }, req.user);
-  audit(req, 'update', d.type, d.id, d.number); ok(res, d);
+  audit(req, 'update', d.type, d.id, d.number); ok(res, groupSynced(d));
 }));
 const docAction = (action) => wrap((req, res) => {
   const cur = get('SELECT type,number FROM docs WHERE id=?', id(req));
   if (!cur) throw new HttpError(404, 'Document not found');
   gateType(cur.type); can(docModule(cur.type), true)(req, res, (e) => { if (e) throw e; });
   const d = acc.setDocStatus(id(req), action, req.user);
-  audit(req, action, cur.type, d.id, cur.number); ok(res, d);
+  audit(req, action, cur.type, d.id, cur.number); ok(res, groupSynced(d));
 });
 for (const a of ['post', 'void', 'accept', 'decline', 'send']) api.post(`/doc/:id/${a}`, docAction(a));
 api.delete('/doc/:id', wrap((req, res) => {
@@ -716,7 +727,7 @@ api.post('/doc/:id/convert-po', can('purchases', true), requireFeature('purchase
 api.post('/doc/:id/apply-credit', can('sales', true), wrap((req, res) => { const d = acc.applyCredit(id(req), req.body); audit(req, 'apply', 'credit', d.id, d.number); ok(res, d); }));
 api.post('/doc/:id/refund', can('sales', true), wrap((req, res) => { const d = acc.refundCredit(id(req), req.body, req.user); audit(req, 'refund', 'credit', d.id, d.number); ok(res, d); }));
 api.delete('/credit-applications/:id', can('sales', true), wrap((req, res) => { const d = acc.removeCreditApplication(id(req)); audit(req, 'delete', 'credit', d.id, d.number); ok(res, d); }));
-api.post('/doc/:id/convert', can('sales', true), wrap((req, res) => { assertInvoiceQuota(1); const d = acc.convertEstimate(id(req), req.user); audit(req, 'convert', 'estimate', id(req), `→ ${d.number}`); ok(res, d); }));
+api.post('/doc/:id/convert', can('sales', true), wrap((req, res) => { assertInvoiceQuota(1); const d = acc.convertEstimate(id(req), req.user); audit(req, 'convert', 'estimate', id(req), `→ ${d.number}`); ok(res, groupSynced(d)); }));
 api.post('/doc/:id/payments', wrap((req, res) => {
   const cur = get('SELECT type FROM docs WHERE id=?', id(req));
   if (!cur) throw new HttpError(404, 'Document not found');
@@ -858,7 +869,7 @@ api.put('/recurring/:id', can('sales', true), wrap((req, res) => {
   audit(req, 'update', 'recurring', cur.id, next.name); ok(res, {});
 }));
 api.delete('/recurring/:id', can('sales', true), wrap((req, res) => { if (!get('SELECT 1 FROM recurring WHERE id=?', id(req))) throw new HttpError(404, 'Recurring item not found'); run('DELETE FROM recurring WHERE id=?', id(req)); audit(req, 'delete', 'recurring', id(req), ''); ok(res, {}); }));
-api.post('/recurring/run', can('sales', true), wrap((req, res) => { const c = acc.runRecurring(today(), req.user); ok(res, { created: c.length, failed: all("SELECT id,name,last_error FROM recurring WHERE active=1 AND last_error!=''") }); }));
+api.post('/recurring/run', can('sales', true), wrap((req, res) => { const c = acc.runRecurring(today(), req.user); for (const d of c) gbill.syncInvoice(d.id); ok(res, { created: c.length, failed: all("SELECT id,name,last_error FROM recurring WHERE active=1 AND last_error!=''") }); }));
 
 
 /* ------------------------------ folha de pagamento ------------------------ */
@@ -977,7 +988,7 @@ api.use('/reports/:name', (req, res, next) => { const f = REPORT_FEATURE[req.par
 api.get('/reports/budget', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.budgetVsActual(f, t)); }));
 api.get('/reports/pnl-class', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.plByClass(f, t)); }));
 api.get('/dashboard', can('reports'), wrap((_req, res) => ok(res, rep.dashboard())));
-api.get('/reports/pnl', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.profitAndLoss(f, t)); }));
+api.get('/reports/pnl', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.profitAndLoss(f, t, req.query.basis === 'cash' ? 'cash' : 'accrual')); }));
 api.get('/reports/balance-sheet', can('reports'), wrap((req, res) => ok(res, rep.balanceSheet(req.query.asof || today()))));
 api.get('/reports/trial-balance', can('reports'), wrap((req, res) => ok(res, rep.trialBalance(req.query.asof || today()))));
 api.get('/reports/cash-flow', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.cashFlow(f, t)); }));
@@ -1010,6 +1021,16 @@ api.get('/reports/tax-jurisdiction', can('reports'), wrap((req, res) => { const 
 api.get('/reports/tax-nexus', can('reports'), wrap((req, res) => ok(res, stax.nexusStatus(req.query.asof && isDate(req.query.asof) ? req.query.asof : today()))));
 api.get('/reports/tax', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.taxSummary(f, t)); }));
 api.get('/reports/inventory', can('reports'), wrap((_req, res) => ok(res, rep.inventoryValuation())));
+// Pacote do contador: um ZIP com balancete, balanço, resultado (competência e caixa), razão, plano de contas e arquivos para QuickBooks/Xero.
+// O contador convidado (só leitura) também baixa. Fica registrado na auditoria.
+api.get('/accountant/checks', can('reports'), requireFeature('reports_full'), wrap((req, res) => { const [f, t] = range(req); ok(res, accPack.checks(f, t)); }));
+api.get('/accountant/pack.zip', can('reports'), requireFeature('reports_full'), wrap((req, res) => {
+  const [f, t] = range(req);
+  const out = accPack.buildPack(f, t);
+  audit(req, 'export', 'accountant_pack', null, `${f} – ${t}`);
+  res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`); res.setHeader('Cache-Control', 'no-store');
+  res.end(out.buffer);
+}));
 
 // backup completo em JSON (somente proprietário)
 api.get('/export', can('users'), wrap((_req, res) => {
@@ -1099,7 +1120,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   try { bootstrapOwner(); } catch (e) { console.error('bootstrap owner failed:', e.message); } // banco já aberto; antes de aceitar conexões
   try { const n = taxid.sealLegacyTaxIds(); if (n) console.log(`SSN/EIN: ${n} registro(s) antigo(s) em texto puro foram cifrados`); } catch (e) { console.error('SSN/EIN: não foi possível cifrar registros antigos:', e.message); }
   app.listen(port, () => console.log(`Fluxo rodando em http://localhost:${port}`));
-  const tick = () => { const job = () => { try { const n = hasFeature('recurring') ? acc.runRecurring().length : 0; if (n) console.log(`${n} fatura(s) recorrente(s) geradas`); auto.generate(); auto.dailyBackup(); if (hasFeature('payroll')) sendDepositEmails().catch((e) => console.error('deposit emails', e.message)); } catch (e) { console.error(e); } }; return multi() ? tenants.eachTenant(job) : job(); };
+  const tick = () => { const job = () => { try { const made = hasFeature('recurring') ? acc.runRecurring() : []; for (const d of made) gbill.syncInvoice(d.id); gbill.syncAll(); const n = made.length; if (n) console.log(`${n} fatura(s) recorrente(s) geradas`); auto.generate(); auto.dailyBackup(); if (hasFeature('payroll')) sendDepositEmails().catch((e) => console.error('deposit emails', e.message)); } catch (e) { console.error(e); } }; return multi() ? tenants.eachTenant(job) : job(); };
   tick(); setInterval(tick, 60 * 60 * 1000).unref();
   // vigia das tabelas do IRS/SSA: out–jan, uma vez por dia (só avisa; nunca muda número de imposto)
   const watch = () => taxWatcher.scheduledCheck().catch((e) => console.error('tax watcher', e.message));

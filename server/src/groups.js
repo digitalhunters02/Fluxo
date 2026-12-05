@@ -77,15 +77,15 @@ function merge(perCompany, pick, keyFn) {
 const sum = (rows) => rows.reduce((s, r) => s + r.total, 0);
 const split = (rows) => ({ rows: rows.filter((r) => !isInter(r.name)), inter: rows.filter((r) => isInter(r.name)) });
 
-export function consolidatedPnl(from, to) {
+export function consolidatedPnl(from, to, basis = 'accrual') {
   const { list } = members();
-  const per = list.map((m) => ({ slug: m.slug, name: m.name, data: tenants.inTenant(m.slug, () => rep.profitAndLoss(from, to)) }));
+  const per = list.map((m) => ({ slug: m.slug, name: m.name, data: tenants.inTenant(m.slug, () => rep.profitAndLoss(from, to, basis)) }));
   const key = (r) => `${r.type}|${r.subtype === 'cogs' ? 'cogs' : ''}|${r.name.toLowerCase()}`;
   const inc = split(merge(per, (d) => d.income, key)), cogs = split(merge(per, (d) => d.cogs, key)), opex = split(merge(per, (d) => d.opex, key));
   const totalIncome = sum(inc.rows), totalCogs = sum(cogs.rows), totalOpex = sum(opex.rows);
   const eliminated = { income: sum(inc.inter), expense: sum(cogs.inter) + sum(opex.inter) };
   return {
-    from, to, companies: per.map((p) => ({ slug: p.slug, name: p.name, netIncome: p.data.netIncome })),
+    from, to, basis: basis === 'cash' ? 'cash' : 'accrual', companies: per.map((p) => ({ slug: p.slug, name: p.name, netIncome: p.data.netIncome })),
     income: inc.rows, cogs: cogs.rows, opex: opex.rows, totalIncome, totalCogs, grossProfit: totalIncome - totalCogs, totalOpex, netIncome: totalIncome - totalCogs - totalOpex,
     eliminated: { ...eliminated, difference: eliminated.income - eliminated.expense },
   };

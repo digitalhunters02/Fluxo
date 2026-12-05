@@ -266,7 +266,10 @@ export function openDb(file) {
   addColumn('recurring', 'last_error', "TEXT NOT NULL DEFAULT ''");  // por que a última geração falhou (aparece na tela e vira lembrete)
   addColumn('recurring', 'last_run', 'TEXT');
   addColumn('expenses', 'method', "TEXT NOT NULL DEFAULT ''");   // forma de pagamento (decide 1099-NEC × 1099-K; ver contractorPay.js)
-  addColumn('docs', 'external_id', 'TEXT');                         // id do outro sistema (API): reenviar o mesmo id nunca duplica
+  addColumn('docs', 'external_id', 'TEXT');
+  addColumn('docs', 'group_ref', 'TEXT');                           // "empresa:id" da conta a pagar/fatura espelho na outra empresa do grupo
+  addColumn('docs', 'group_note', 'TEXT');                          // situação do espelho (número, erro)
+  addColumn('contacts', 'group_slug', 'TEXT');                      // este contato é outra empresa do mesmo grupo                         // id do outro sistema (API): reenviar o mesmo id nunca duplica
   addColumn('contacts', 'external_id', 'TEXT');
   addColumn('contacts', 'tax_exempt', 'INTEGER NOT NULL DEFAULT 0');   // cliente isento de imposto sobre vendas (revenda, ONG...)
   addColumn('contacts', 'tax_exempt_note', "TEXT NOT NULL DEFAULT ''"); // nº do certificado de isenção
