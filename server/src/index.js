@@ -35,6 +35,7 @@ import { registerAccountants, registerAccountantsPublic } from './accountants.js
 import * as accPack from './accountantPack.js';
 import * as gbill from './groupBilling.js';
 import * as assistant from './assistant.js';
+import * as askMod from './ask.js';
 import { cleanPerms, authenticate, requireAuth, can, audit, MODULES, effectivePerms, hashPassword, verifyPassword, createSession, endSession, publicUser, ROLES, rateLimitLogin, clearAttempts, listUsers } from './auth.js';
 import * as twofa from './twofa.js';
 import { applyPreview, blockInPreview, isPlatformOwner } from './owner.js';
@@ -217,6 +218,83 @@ api.post('/login', wrap((req, res) => {
   if (!slug) throw new HttpError(401, 'Incorrect email or password');
   if (tenants.isSuspended(slug)) throw new HttpError(403, 'This account is suspended. Please contact support.');
   ok(res, tenants.inTenant(slug, attempt));
+}));
+
+/* --------------------- trocar de empresa (um login para várias) --------------------- */
+// A pessoa liga os logins que são dela (provando com e-mail e senha da outra empresa, ou criando a empresa nova daqui)
+// e depois troca de empresa pelo menu, sem sair. Cada empresa continua com a sua contabilidade, banco e usuários.
+const loginRef = (u) => ({ slug: tenants.currentSlug(), user_id: u.id, email: u.email, verified: !!u.email_verified_at });
+api.get('/me/companies', requireAuth, wrap((req, res) => {
+  if (!multi()) return ok(res, { enabled: false, companies: [] });
+  const slug = tenants.currentSlug();
+  const list = tenants.personCompanies(slug, req.user.id);
+  ok(res, { enabled: true, current: slug, companies: list.length ? list.map((c) => ({ slug: c.slug, name: c.name, suspended: c.status === 'suspended' })) : [{ slug, name: tenants.tenantName(slug) }] });
+}));
+api.post('/me/companies/link', requireAuth, blockInPreview, wrap((req, res) => {
+  if (!multi()) throw bad('Available only with several companies');
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  rateLimitLogin(`link|${req.user.id}|${req.ip}`);
+  const slug = tenants.slugForEmail(email);
+  if (!slug || tenants.isSuspended(slug)) throw new HttpError(401, 'Incorrect email or password');
+  if (slug === tenants.currentSlug()) throw bad('This login is already this company');
+  const me = loginRef(req.user);
+  const other = tenants.inTenant(slug, () => {
+    const u = get('SELECT * FROM users WHERE email=? AND active=1', email);
+    if (!u || !verifyPassword(String(req.body?.password || ''), u.password_hash)) throw new HttpError(401, 'Incorrect email or password');
+    twofa.enforceAtLogin(u, req.body?.code);
+    return { slug, user_id: u.id, email: u.email, verified: !!u.email_verified_at };
+  });
+  clearAttempts(`link|${req.user.id}|${req.ip}`);
+  tenants.linkLogins(me, other);
+  audit(req, 'link', 'company', null, slug);
+  ok(res, { slug, name: tenants.tenantName(slug) });
+}));
+api.post('/me/companies/new', requireAuth, blockInPreview, wrap((req, res) => {
+  if (!multi()) throw bad('Available only with several companies');
+  rateLimitLogin(`signup|${req.ip}`);
+  const name = String(need(req.body?.company_name, 'Enter the company name')).trim().slice(0, 120);
+  const password = String(req.body?.password || '');
+  if (!verifyPassword(password, req.user.password_hash)) throw new HttpError(401, 'Incorrect password');
+  // o login da empresa nova é o seu e-mail com +nome-da-empresa (chega na mesma caixa) e a mesma senha
+  const [local, domain] = String(req.user.email).split('@');
+  const base = local.split('+')[0];
+  let email = `${base}+${tenants.slugify(name)}@${domain}`, i = 2;
+  while (tenants.slugForEmail(email)) email = `${base}+${tenants.slugify(name)}${i++}@${domain}`;
+  const lang = getSetting('lang', 'en'), currency = getSetting('currency', 'USD');
+  const slug = tenants.createTenant({ name, ownerEmail: email });
+  if (!slug) throw new HttpError(409, 'Email already registered');
+  const verified = !!req.user.email_verified_at;
+  let newUserId;
+  try {
+    newUserId = tenants.inTenant(slug, () => { setPlan({ plan: 'free', payroll: false }); setSetting('terms_accepted', `${new Date().toISOString()}|${LEGAL_VERSION}`); return createOwnerUser({ company_name: name, name: req.user.name, email, password, lang, currency, verified }); });
+  } catch (e) { tenants.dropTenant(slug); throw e; }
+  tenants.linkLogins(loginRef(req.user), { slug, user_id: newUserId, email, verified });
+  audit(req, 'create', 'company', null, slug);
+  ok(res, { slug, name, email });
+}));
+api.post('/me/switch', requireAuth, wrap((req, res) => {
+  if (!multi()) throw bad('Available only with several companies');
+  const slug = String(req.body?.slug || '');
+  const pid = tenants.personOf(tenants.currentSlug(), req.user.id);
+  const target = pid && tenants.loginInPerson(pid, slug);
+  if (!target || !tenants.tenantExists(slug)) throw new HttpError(404, 'Company not found');
+  if (tenants.isSuspended(slug)) throw new HttpError(403, 'This account is suspended. Please contact support.');
+  const out = tenants.inTenant(slug, () => {
+    const u = get('SELECT * FROM users WHERE id=? AND active=1', target.user_id);
+    if (!u) throw new HttpError(403, 'Your access to this company was removed');
+    return { token: withSlug(createSession(u.id)), user: publicUser(u) };
+  });
+  audit(req, 'switch', 'company', null, slug);
+  ok(res, out);
+}));
+api.delete('/me/companies/:slug', requireAuth, wrap((req, res) => {
+  const slug = String(req.params.slug);
+  const pid = tenants.personOf(tenants.currentSlug(), req.user.id);
+  const target = pid && tenants.loginInPerson(pid, slug);
+  if (!target) throw new HttpError(404, 'Company not found');
+  tenants.unlinkLogin(slug, target.user_id);
+  audit(req, 'unlink', 'company', null, slug);
+  ok(res, {});
 }));
 
 /* ------------------------------ recuperação de senha ------------------------------ */
@@ -1009,6 +1087,12 @@ api.get('/export/all.zip', can('users'), twofa.requireFresh, wrap((req, res) => 
 api.get('/ai/status', wrap((_req, res) => ok(res, { ...ai.aiStatus(), enabled: hasFeature('ai_assistant') })));
 api.post('/ai/categorize', can('banking', true), requireFeature('ai_assistant'), wrap(async (req, res) => { const r = await ai.categorizePending(); audit(req, 'ai', 'bank', null, `categorize ${r.suggested}/${r.considered}`); ok(res, { ...r, status: ai.aiStatus() }); }));
 api.post('/ai/collection', can('sales', true), requireFeature('ai_assistant'), wrap(async (req, res) => { const r = await ai.draftCollection(Number(req.body?.doc_id), { tone: req.body?.tone, lang: req.body?.lang }); audit(req, 'ai', 'invoice', Number(req.body?.doc_id), `collection ${r.source}`); ok(res, { ...r, status: ai.aiStatus() }); }));
+// "Pergunte ao Fluxo": responde só com os números das empresas que a pessoa vê (cada pergunta com IA conta 1 uso).
+api.post('/ai/ask', wrap(async (req, res) => {
+  const r = await askMod.ask(String(req.body?.question || '').slice(0, 500), { scope: req.body?.scope, lang: req.body?.lang }, req.user);
+  if (r.source === 'ai' || r.source === 'template') audit(req, 'ai', 'ask', null, `${r.companies} company(ies)`);
+  ok(res, r);
+}));
 api.post('/ai/explain', can('reports'), requireFeature('ai_assistant'), wrap(async (req, res) => { const r = await ai.explainPeriod(req.body?.from, req.body?.to, { lang: req.body?.lang }); ok(res, { ...r, status: ai.aiStatus() }); }));
 // Imposto sobre vendas: alíquotas com nome, estado de origem, limites de obrigação por estado e os dois relatórios.
 api.get('/tax/rates', can('sales'), wrap((_req, res) => ok(res, { rates: stax.listRates(), homeState: stax.homeState(), states: stax.STATES })));

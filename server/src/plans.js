@@ -3,6 +3,7 @@ import { get, getSetting, setSetting } from './db.js';
 import { HttpError } from './accounting.js';
 import { makeGates } from './planGates.js';
 import { previewPlanNow, ownerEmails } from './owner.js';
+import { companyOfOwner, currentSlug, multiEnabled } from './tenants.js';
 
 export const PLAN_ORDER = ['free', 'starter', 'essentials', 'plus', 'advanced', 'business', 'enterprise'];
 /** Planos com assinatura no Stripe (o plano free não tem preço nem cobrança). */
@@ -58,7 +59,11 @@ export const isOwnerCompany = () => {
   const owners = ownerEmails();
   if (!owners.size) return false;
   const row = get("SELECT email FROM users WHERE role='owner' AND email_verified_at IS NOT NULL ORDER BY id LIMIT 1");
-  return !!row && owners.has(String(row.email || '').trim().toLowerCase());
+  if (row && owners.has(String(row.email || '').trim().toLowerCase())) return true;
+  // empresa do dono ligada pelo "trocar de empresa": o dono desta empresa é o mesmo login do dono da plataforma
+  if (!multiEnabled()) return false;
+  const own = get("SELECT id FROM users WHERE role='owner' AND active=1 ORDER BY id LIMIT 1");
+  return !!own && companyOfOwner(currentSlug(), own.id, owners);
 };
 /** Plano de VERDADE da empresa (nunca o da prévia do dono). */
 export const realPlan = () => {

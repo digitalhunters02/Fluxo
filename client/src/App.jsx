@@ -26,6 +26,8 @@ import { Forgot, Reset, ConfirmEmail } from './pages/Recover.jsx';
 import GlobalSearch from './components/GlobalSearch.jsx';
 import Reminders, { useReminderCount } from './pages/Reminders.jsx';
 import Assistant from './pages/Assistant.jsx';
+import CompanySwitcher from './components/CompanySwitcher.jsx';
+import AskFluxo from './components/AskFluxo.jsx';
 import PublicDoc from './pages/PublicDoc.jsx';
 import { AccountantInvitePage } from './pages/Accountants.jsx';
 import { Gate } from './components/plan.jsx';
@@ -186,9 +188,9 @@ function Shell({ user, settings, logout }) {
       </header>
       {open && <div className="no-print fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setOpen(false)} aria-hidden="true" />}
       <aside id="sidebar" className={`no-print fixed inset-y-0 left-0 z-50 w-72 shrink-0 overflow-y-auto bg-brand-900 p-4 pb-8 safe-top transition-transform md:sticky md:top-0 md:z-30 md:h-screen md:w-60 md:translate-x-0 md:pt-4 ${open ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="mb-6 flex items-center gap-2.5 px-1 pt-1">
+        <div className="relative mb-6 flex items-center gap-2.5 px-1 pt-1">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 font-bold text-white">F</div>
-          <div className="min-w-0 flex-1"><div className="font-semibold leading-tight text-white">Fluxo</div><div className="truncate text-xs text-indigo-200">{settings.company_name}</div></div>
+          <div className="min-w-0 flex-1"><div className="font-semibold leading-tight text-white">Fluxo</div><CompanySwitcher name={settings.company_name} role={user.role} /></div>
           <ThemeToggle className="hidden text-white md:inline-flex" />
           <button className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-xl text-white hover:bg-white/10 md:hidden" onClick={() => setOpen(false)} aria-label={t('Close')}>✕</button>
         </div>
@@ -210,7 +212,8 @@ function Shell({ user, settings, logout }) {
         </div>
       </aside>
       {searching && <GlobalSearch onClose={() => setSearching(false)} />}
-      <main className="min-w-0 flex-1 p-4 md:p-8">
+      <AskFluxo />
+      <main className="min-w-0 flex-1 p-4 pb-24 md:p-8 md:pb-24">
         <PlanPreview theme={planTheme} langKey={lang} me={user} />
         {user.role === 'cpa' && <div className="no-print mb-4 rounded-lg bg-sky-50 p-3 text-sm text-sky-800" role="status">{t('You are viewing {0} as an accountant. This access is read-only: you can look at everything, but nothing can be changed.', [settings.company_name])}</div>}
         {user.role === 'owner' && user.emailConfirm?.limited && <ConfirmEmailBanner user={user} />}

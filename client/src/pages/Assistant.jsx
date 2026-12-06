@@ -11,7 +11,7 @@ import PlanBadge, { usePlan } from '../PlanBadge.jsx';
 // mostra antes o que vai mudar e espera o "confirmar" ('confirm'), abre a tela certa ('link') ou só registra que você fez ('tick').
 const AREAS = () => ({ sales: t('Sales'), purchases: t('Purchases'), banking: t('Banking'), payroll: t('Payroll'), taxes: t('Taxes'), close: t('Month close'), year: t('Year end') });
 const AREA_MODULE = { sales: 'sales', purchases: 'purchases', banking: 'banking', payroll: 'payroll', taxes: 'accounting', close: 'accounting', year: 'accounting' };
-const TITLE = () => ({
+export const TITLE = () => ({
   recurring: t('Create this month’s recurring invoices'),
   drafts: t('Issue the draft invoices'),
   overdue: t('Follow up on overdue invoices (AI writes the message)'),
@@ -37,7 +37,7 @@ const TITLE = () => ({
 const MONEY_DETAIL = ['payroll_taxes', 'sales_tax', 'estimated_tax'];
 const KIND_HINT = () => ({ run: t('Check to do it now'), confirm: t('Check to see what will change, then confirm'), link: t('Opens the screen'), tick: t('Check when you have done it'), download: t('Check to download') });
 
-function detailText(it) {
+export function detailText(it) {
   if (it.status === 'na') return t('Not needed');
   if (it.detail === null || it.detail === undefined) return '';
   if (it.key === 'estimated_tax') return t('Profit this year: {0}. Set aside about {1} for taxes.', [money(it.detail), money(it.extra?.setAside || 0)]);

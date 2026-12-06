@@ -1736,3 +1736,61 @@ Invalid area || Área inválida || Área inválida
 This task is checked by the system || Esta tarefa é marcada pelo sistema || Esta tarea la marca el sistema
 Open the screen to do this task || Abra a tela para fazer esta tarefa || Abra la pantalla para hacer esta tarea
 Open it || Abrir || Abrir
+What is pending today? || O que está pendente hoje? || ¿Qué está pendiente hoy?
+Who owes me money? || Quem está me devendo? || ¿Quién me debe dinero?
+Which bills are due this week? || Quais contas vencem esta semana? || ¿Qué cuentas vencen esta semana?
+How is the month going? || Como está o mês? || ¿Cómo va el mes?
+What taxes do I owe? || Quais impostos eu devo? || ¿Qué impuestos debo?
+The AI assistant is not included in your plan. Here is your list, straight from your books: || A IA não está incluída no seu plano. Aqui está a sua lista, tirada direto dos seus livros: || La IA no está incluida en su plan. Aquí está su lista, directo de sus libros:
+The AI assistant is not connected on this server yet. Here is your list, straight from your books: || A IA ainda não está ligada neste servidor. Aqui está a sua lista, tirada direto dos seus livros: || La IA todavía no está conectada en este servidor. Aquí está su lista, directo de sus libros:
+You used all your AI requests for this month. Here is your list, straight from your books: || Você já usou todos os pedidos de IA deste mês. Aqui está a sua lista, tirada direto dos seus livros: || Ya usó todas sus solicitudes de IA de este mes. Aquí está su lista, directo de sus libros:
+The AI answer did not match your numbers, so here is your list straight from your books: || A resposta da IA não bateu com os seus números, então aqui está a lista tirada direto dos seus livros: || La respuesta de la IA no coincidió con sus números, así que aquí está la lista directo de sus libros:
+Overdue invoices: {0} · {1} || Faturas atrasadas: {0} · {1} || Facturas vencidas: {0} · {1}
+Bills due in 7 days or late: {0} · {1} || Contas vencendo em 7 dias ou atrasadas: {0} · {1} || Cuentas que vencen en 7 días o atrasadas: {0} · {1}
+Bank connections needing attention: {0} || Conexões de banco precisando de atenção: {0} || Conexiones bancarias que necesitan atención: {0}
+Nothing pending. All caught up! || Nada pendente. Tudo em dia! || Nada pendiente. ¡Todo al día!
+Ask Fluxo || Pergunte ao Fluxo || Pregúntele a Fluxo
+Which companies || Quais empresas || Qué empresas
+This company || Esta empresa || Esta empresa
+All my companies ({0}) || Todas as minhas empresas ({0}) || Todas mis empresas ({0})
+Ask about your money in plain words. Fluxo answers only with the numbers in your books, and it only reads: it never posts, sends or pays anything. || Pergunte sobre o seu dinheiro com palavras simples. O Fluxo responde só com os números dos seus livros e só lê: nunca lança, envia nem paga nada. || Pregunte sobre su dinero con palabras sencillas. Fluxo responde solo con los números de sus libros y solo lee: nunca registra, envía ni paga nada.
+Stop || Parar || Detener
+Listen || Ouvir || Escuchar
+Looking at your books… || Olhando os seus livros… || Revisando sus libros…
+Stop listening || Parar de ouvir || Dejar de escuchar
+Speak your question || Fale a sua pergunta || Diga su pregunta
+Listening… || Ouvindo… || Escuchando…
+Type your question || Digite a sua pergunta || Escriba su pregunta
+Your question || Sua pergunta || Su pregunta
+Ask || Perguntar || Preguntar
+Company added to your list || Empresa adicionada à sua lista || Empresa agregada a su lista
+Company created || Empresa criada || Empresa creada
+Stay here || Ficar aqui || Quedarme aquí
+Open {0} || Abrir {0} || Abrir {0}
+{0} is ready, with its own books, bank and users. It is already in your list: switch from the menu, no need to sign out. || {0} está pronta, com livros, banco e usuários próprios. Ela já está na sua lista: troque pelo menu, sem precisar sair. || {0} está lista, con sus propios libros, banco y usuarios. Ya está en su lista: cambie desde el menú, sin cerrar sesión.
+Login of the new company: {0} (same password). Emails for it arrive in your inbox. || Login da empresa nova: {0} (mesma senha). Os e-mails dela chegam na sua caixa de entrada. || Inicio de sesión de la empresa nueva: {0} (misma contraseña). Sus correos llegan a su bandeja de entrada.
+Add company || Adicionar empresa || Agregar empresa
+Create a new company || Criar uma empresa nova || Crear una empresa nueva
+Link one I already have || Ligar uma que já tenho || Vincular una que ya tengo
+The new company starts empty, with its own books. You will be its owner. || A empresa nova começa vazia, com livros próprios. Você será o dono dela. || La empresa nueva empieza vacía, con sus propios libros. Usted será el dueño.
+Your current password || Sua senha atual || Su contraseña actual
+To confirm it is you. || Para confirmar que é você. || Para confirmar que es usted.
+Sign in once with the login of the other company. After that, you switch from the menu. || Entre uma vez com o login da outra empresa. Depois disso, você troca pelo menu. || Inicie sesión una vez con el usuario de la otra empresa. Después, cambie desde el menú.
+Email of the other company || E-mail da outra empresa || Correo de la otra empresa
+Password of the other company || Senha da outra empresa || Contraseña de la otra empresa
+Two-step code (if that login uses it) || Código de duas etapas (se esse login usa) || Código de dos pasos (si ese usuario lo usa)
+Create company || Criar empresa || Crear empresa
+Add to my list || Adicionar à minha lista || Agregar a mi lista
+Your companies || Suas empresas || Sus empresas
+suspended || suspensa || suspendida
+Removed from your list || Removida da sua lista || Quitada de su lista
+Remove? || Remover? || ¿Quitar?
+Remove {0} from my list || Remover {0} da minha lista || Quitar {0} de mi lista
+Remove from my list (the company is not deleted) || Remover da minha lista (a empresa não é apagada) || Quitar de mi lista (la empresa no se borra)
+Invoice {0} || Fatura {0} || Factura {0}
+Bank connections || Conexões de banco || Conexiones bancarias
+Company not found || Empresa não encontrada || Empresa no encontrada
+Incorrect password || Senha incorreta || Contraseña incorrecta
+This login is already this company || Esse login já é desta empresa || Ese usuario ya es de esta empresa
+Available only with several companies || Disponível só com várias empresas || Disponible solo con varias empresas
+Your access to this company was removed || Seu acesso a esta empresa foi removido || Su acceso a esta empresa fue quitado
