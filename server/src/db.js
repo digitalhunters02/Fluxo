@@ -205,6 +205,9 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 CREATE TABLE IF NOT EXISTS tax_rates (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, state TEXT NOT NULL DEFAULT '', rate REAL NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS assistant_ticks (period TEXT NOT NULL, key TEXT NOT NULL, done_by TEXT, done_at TEXT, PRIMARY KEY (period, key));
+CREATE TABLE IF NOT EXISTS assistant_runs (id INTEGER PRIMARY KEY, period TEXT NOT NULL, key TEXT NOT NULL, by_name TEXT, message TEXT, vars TEXT, data TEXT, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_assistant_runs ON assistant_runs(period, key);
 CREATE TABLE IF NOT EXISTS close_tasks (
   period TEXT NOT NULL, key TEXT NOT NULL, done_by TEXT, done_at TEXT, PRIMARY KEY (period, key)
 );

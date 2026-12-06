@@ -34,6 +34,7 @@ import { assertFeature, requireFeature, hasFeature, featureMap, currentPlan, has
 import { registerAccountants, registerAccountantsPublic } from './accountants.js';
 import * as accPack from './accountantPack.js';
 import * as gbill from './groupBilling.js';
+import * as assistant from './assistant.js';
 import { cleanPerms, authenticate, requireAuth, can, audit, MODULES, effectivePerms, hashPassword, verifyPassword, createSession, endSession, publicUser, ROLES, rateLimitLogin, clearAttempts, listUsers } from './auth.js';
 import * as twofa from './twofa.js';
 import { applyPreview, blockInPreview, isPlatformOwner } from './owner.js';
@@ -1021,6 +1022,25 @@ api.get('/reports/tax-jurisdiction', can('reports'), wrap((req, res) => { const 
 api.get('/reports/tax-nexus', can('reports'), wrap((req, res) => ok(res, stax.nexusStatus(req.query.asof && isDate(req.query.asof) ? req.query.asof : today()))));
 api.get('/reports/tax', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.taxSummary(f, t)); }));
 api.get('/reports/inventory', can('reports'), wrap((_req, res) => ok(res, rep.inventoryValuation())));
+// Assistente com lista de tarefas por área: o que o sistema confere sozinho, o que ele faz ao marcar e o que pede confirmação.
+const assistantWrite = (req, res, area) => can(assistant.AREA_MODULE[area] || 'accounting', true)(req, res, (e) => { if (e) throw e; });
+api.get('/assistant', can('reports'), wrap((req, res) => ok(res, assistant.checklist(req.query.period || today().slice(0, 7), req.query.area || null))));
+api.post('/assistant/run', wrap(async (req, res) => {
+  const b = req.body || {};
+  const area = assistant.checklist(b.period || today().slice(0, 7)).items.find((i) => i.key === b.key)?.area;
+  if (!area) throw new HttpError(404, 'Task not found');
+  assistantWrite(req, res, area);
+  const r = await assistant.runTask(b.period || today().slice(0, 7), b.key, { confirm: b.confirm === true }, req.user);
+  if (!r.needsConfirm) audit(req, 'assistant', b.key, null, b.period || '');
+  ok(res, r);
+}));
+api.post('/assistant/tick', wrap((req, res) => {
+  const b = req.body || {};
+  const area = assistant.checklist(b.period || today().slice(0, 7)).items.find((i) => i.key === b.key)?.area;
+  if (!area) throw new HttpError(404, 'Task not found');
+  assistantWrite(req, res, area);
+  ok(res, assistant.tick(b.period || today().slice(0, 7), b.key, !!b.done, req.user));
+}));
 // Pacote do contador: um ZIP com balancete, balanço, resultado (competência e caixa), razão, plano de contas e arquivos para QuickBooks/Xero.
 // O contador convidado (só leitura) também baixa. Fica registrado na auditoria.
 api.get('/accountant/checks', can('reports'), requireFeature('reports_full'), wrap((req, res) => { const [f, t] = range(req); ok(res, accPack.checks(f, t)); }));

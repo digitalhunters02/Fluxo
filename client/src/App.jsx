@@ -25,6 +25,7 @@ import Close from './pages/Close.jsx';
 import { Forgot, Reset, ConfirmEmail } from './pages/Recover.jsx';
 import GlobalSearch from './components/GlobalSearch.jsx';
 import Reminders, { useReminderCount } from './pages/Reminders.jsx';
+import Assistant from './pages/Assistant.jsx';
 import PublicDoc from './pages/PublicDoc.jsx';
 import { AccountantInvitePage } from './pages/Accountants.jsx';
 import { Gate } from './components/plan.jsx';
@@ -130,6 +131,7 @@ function NavItem({ to, label, linkClass }) {
 
 const NAV = [
   { to: '/', label: t('Dashboard'), icon: '◧', read: 'reports', end: true },
+  { to: '/assistant', label: t('Assistant'), icon: '☑', read: 'reports' },
   { to: '/reminders', label: t('Reminders'), icon: '◔', read: 'settings', bell: true },
   { group: t('Sales'), items: [['/invoices', t('Invoices'), 'sales'], ['/estimates', t('Estimates'), 'sales'], ['/credit-memos', t('Credit memos'), 'sales'], ['/recurring', t('Recurring'), 'sales'], ['/customers', t('Customers'), 'sales']] },
   { group: t('Purchases'), items: [['/bills', t('Bills'), 'purchases'], ['/purchase-orders', t('Purchase orders'), 'purchases'], ['/expenses', t('Expenses'), 'purchases'], ['/vendors', t('Vendors'), 'sales']] },
@@ -215,6 +217,7 @@ function Shell({ user, settings, logout }) {
         {user.planInfo.billing?.status === 'past_due' && <div className="no-print mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{t('Your last payment failed.')} <NavLink to="/settings/plan" className="font-semibold underline">{t('Update your payment method')}</NavLink></div>}
         <Routes>
           <Route path="/" element={can('reports') ? <Dashboard /> : <Navigate to={home} replace />} />
+          <Route path="/assistant" element={<Assistant />} />
           <Route path="/reminders" element={<Reminders />} />
           <Route path="/invoices" element={<Docs type="invoice" />} />
           <Route path="/estimates" element={<Docs type="estimate" />} />

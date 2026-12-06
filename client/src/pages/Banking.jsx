@@ -1,4 +1,5 @@
 import { t } from '../i18n.jsx';
+import { AssistantChecklist } from './Assistant.jsx';
 import { useMemo, useState } from 'react';
 import { api, qs } from '../api.js';
 import { date, fromCents, money, toCents, today } from '../format.js';
@@ -226,6 +227,7 @@ export default function Banking() {
   return (
     <>
       <PageHeader title={t('Banking & reconciliation')}>{can('banking', true) && accounts.length > 1 && <Button variant="ghost" onClick={() => setTransfer(true)}>{t('⇄ Transfer')}</Button>}</PageHeader>
+      <AssistantChecklist area="banking" compact />
       <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {accounts.map((a) => (
           <button key={a.id} onClick={() => { setAccountId(String(a.id)); setTab('feed'); }} className={`card p-4 text-left transition hover:border-brand-500 ${String(accountId) === String(a.id) ? 'ring-2 ring-brand-500' : ''}`}>

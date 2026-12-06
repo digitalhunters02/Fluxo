@@ -1,4 +1,5 @@
 import { t } from '../i18n.jsx';
+import { AssistantChecklist } from './Assistant.jsx';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
@@ -23,6 +24,7 @@ export default function Close() {
   return (
     <>
       <PageHeader title={t('Month-end close')} subtitle={t('Go through the checklist, then close the month to lock it against changes.')} />
+      <AssistantChecklist area="close" compact />
       <Card className="mb-4"><div className="flex flex-wrap items-end gap-3"><Field label={t('Month')}><Input type="month" value={period} max={today().slice(0, 7)} onChange={(e) => e.target.value && setPeriod(e.target.value)} /></Field>
         {data && <span className="pb-2 text-sm text-slate-600">{t('{0} of {1} done', [done, data.items.length])}</span>}</div></Card>
       {loading ? <Loading /> : error ? <ErrorBox error={error} retry={reload} /> : (

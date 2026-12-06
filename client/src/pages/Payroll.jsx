@@ -2,6 +2,7 @@ import RevealTaxId from '../components/RevealTaxId.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { t } from '../i18n.jsx';
+import { AssistantChecklist } from './Assistant.jsx';
 import { api, qs } from '../api.js';
 import { addDays, date, fromCents, money, number, toCents, today } from '../format.js';
 import { download } from '../csv.js';
@@ -344,6 +345,7 @@ export default function Payroll() {
   return (
     <>
       <PageHeader title={t('Payroll')} subtitle={t('U.S. payroll: Fluxo calculates and prepares the files; you pay, upload and file. Fluxo never moves money.')} />
+      <AssistantChecklist area="payroll" compact />
       <TaxTableBanner />
       <Tabs tabs={[['runs', t('Pay runs')], ['employees', t('Employees')], ['taxes', t('Taxes owed')], ['deposits', t('Tax deposits')], ['forms', t('Tax forms')], ['reports', t('Reports')], ['files', t('Audit: payroll files')]]} value={tab} onChange={(k) => nav(`/payroll/${k}`)} />
       {tab === 'runs' && <Runs />}{tab === 'employees' && <Employees />}{tab === 'taxes' && <Liabilities />}{tab === 'deposits' && <Deposits />}{tab === 'forms' && <TaxForms />}{tab === 'reports' && <Reports />}{tab === 'files' && <FilesAudit />}

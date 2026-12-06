@@ -1680,3 +1680,59 @@ Add accounts || Adicionar contas || Agregar cuentas
 Quick charge: get paid by link without building a full invoice || Cobrança rápida: receba por link sem montar uma fatura inteira || Cobro rápido: reciba por enlace sin armar una factura completa
 U.S. payroll: ${0}/year + ${1} per employee per year. Calculates and records payroll and pay stubs, creates the direct-deposit bank file (NACHA), the federal deposit calendar, Forms 941, 940 and W-2, and the 1099-NEC file. || Folha dos EUA: US${0}/ano + US${1} por funcionário por ano. Calcula e lança a folha e os holerites, gera o arquivo de depósito direto para o banco (NACHA), o calendário de depósitos federais, os formulários 941, 940 e W-2 e o arquivo do 1099-NEC. || Nómina de EE. UU.: US${0}/año + US${1} por empleado por año. Calcula y registra la nómina y los recibos, genera el archivo de depósito directo para el banco (NACHA), el calendario de depósitos federales, los formularios 941, 940 y W-2 y el archivo del 1099-NEC.
 U.S. payroll: ${0}/month + ${1} per employee. Calculates and records payroll and pay stubs, creates the direct-deposit bank file (NACHA), the federal deposit calendar, Forms 941, 940 and W-2, and the 1099-NEC file. || Folha dos EUA: US${0}/mês + US${1} por funcionário. Calcula e lança a folha e os holerites, gera o arquivo de depósito direto para o banco (NACHA), o calendário de depósitos federais, os formulários 941, 940 e W-2 e o arquivo do 1099-NEC. || Nómina de EE. UU.: US${0}/mes + US${1} por empleado. Calcula y registra la nómina y los recibos, genera el archivo de depósito directo para el banco (NACHA), el calendario de depósitos federales, los formularios 941, 940 y W-2 y el archivo del 1099-NEC.
+Assistant || Assistente || Asistente
+Month close || Fechamento do mês || Cierre del mes
+Year end || Fim do ano || Cierre del año
+Create this month’s recurring invoices || Gerar as faturas recorrentes do mês || Generar las facturas recurrentes del mes
+Issue the draft invoices || Emitir as faturas em rascunho || Emitir las facturas en borrador
+Follow up on overdue invoices (AI writes the message) || Cobrar as faturas atrasadas (a IA escreve a mensagem) || Cobrar las facturas vencidas (la IA escribe el mensaje)
+Review who owes you || Conferir quem está devendo || Revisar quién le debe
+Approve the bills waiting for approval || Aprovar as contas a pagar que esperam aprovação || Aprobar las cuentas por pagar que esperan aprobación
+Pay the bills due in the next 7 days || Pagar as contas que vencem nos próximos 7 dias || Pagar las cuentas que vencen en los próximos 7 días
+Attach receipts to this month’s expenses || Anexar os comprovantes das despesas do mês || Adjuntar los comprobantes de los gastos del mes
+Let the AI suggest categories for bank transactions || Deixar a IA sugerir a categoria das transações do banco || Dejar que la IA sugiera la categoría de las transacciones del banco
+Record the suggested bank transactions || Lançar as transações do banco com a sugestão || Registrar las transacciones del banco con la sugerencia
+Categorize the remaining bank transactions || Classificar as transações do banco que sobraram || Clasificar las transacciones del banco que quedaron
+Reconcile the bank and card statements || Conferir o extrato do banco e do cartão || Conciliar el extracto del banco y de la tarjeta
+Run payroll for the period || Rodar a folha do período || Procesar la nómina del período
+Pay payroll taxes (EFTPS and the state) || Pagar os impostos da folha (EFTPS e o estado) || Pagar los impuestos de la nómina (EFTPS y el estado)
+File and pay sales tax || Declarar e pagar o imposto sobre vendas || Declarar y pagar el impuesto sobre ventas
+Pay quarterly estimated taxes (IRS and Utah) || Pagar o imposto estimado do trimestre (IRS e Utah) || Pagar el impuesto estimado del trimestre (IRS y Utah)
+Month summary in plain words (AI) || Resumo do mês em palavras simples (IA) || Resumen del mes en palabras simples (IA)
+Close the month (lock the books) || Fechar o mês (travar os lançamentos) || Cerrar el mes (bloquear los registros)
+Download the accountant package for the year || Baixar o pacote do contador do ano || Descargar el paquete del contador del año
+Send W-2 and 1099 forms (by January 31) || Mandar os formulários W-2 e 1099 (até 31 de janeiro) || Enviar los formularios W-2 y 1099 (hasta el 31 de enero)
+Send the package to your accountant || Mandar o pacote para o contador || Enviar el paquete a su contador
+Check to do it now || Marque para fazer agora || Marque para hacerlo ahora
+Check to see what will change, then confirm || Marque para ver o que vai mudar e depois confirme || Marque para ver qué va a cambiar y luego confirme
+Opens the screen || Abre a tela || Abre la pantalla
+Check when you have done it || Marque quando tiver feito || Marque cuando lo haya hecho
+Check to download || Marque para baixar || Marque para descargar
+Not needed || Não precisa || No hace falta
+Profit this year: {0}. Set aside about {1} for taxes. || Lucro no ano: {0}. Separe uns {1} para os impostos. || Ganancia del año: {0}. Separe unos {1} para los impuestos.
+Owed: {0} || A pagar: {0} || A pagar: {0}
+{0} close items still open || {0} itens do fechamento ainda abertos || {0} ítems del cierre todavía abiertos
+{0} to do || {0} para fazer || {0} por hacer
+See the message || Ver a mensagem || Ver el mensaje
+Working… || Fazendo… || Trabajando…
+Open the month close || Abrir o fechamento do mês || Abrir el cierre del mes
+Your checklist for the month. Check a box and Fluxo does the task: it shows what will change before anything that touches your books, and it never sends or pays anything on its own. || A sua lista de tarefas do mês. Marque o quadradinho e o Fluxo faz a tarefa: antes de mexer nos seus lançamentos ele mostra o que vai mudar, e nunca envia nem paga nada sozinho. || Su lista de tareas del mes. Marque la casilla y Fluxo hace la tarea: antes de tocar sus registros muestra qué va a cambiar, y nunca envía ni paga nada por su cuenta.
+{0} recurring invoices created; {1} could not be created (see Recurring) || {0} faturas recorrentes geradas; {1} não puderam ser geradas (veja em Recorrentes) || {0} facturas recurrentes generadas; {1} no se pudieron generar (vea Recurrentes)
+{0} recurring invoices created || {0} faturas recorrentes geradas || {0} facturas recurrentes generadas
+{0} draft invoices will be issued (they become receivables; nothing is emailed) || {0} faturas em rascunho serão emitidas (viram contas a receber; nada é enviado por e-mail) || Se emitirán {0} facturas en borrador (pasan a cuentas por cobrar; no se envía nada por correo)
+{0} invoices issued; {1} need your attention || {0} faturas emitidas; {1} precisam de você || {0} facturas emitidas; {1} necesitan su atención
+{0} invoices issued || {0} faturas emitidas || {0} facturas emitidas
+Collection messages written for {0} overdue invoices. Open each one to review and send. || Mensagens de cobrança escritas para {0} faturas atrasadas. Abra cada uma para conferir e enviar. || Mensajes de cobro escritos para {0} facturas vencidas. Abra cada una para revisar y enviar.
+{1} overdue invoices listed. Open each one to send a reminder. || {1} faturas atrasadas na lista. Abra cada uma para mandar o lembrete. || {1} facturas vencidas en la lista. Abra cada una para enviar el recordatorio.
+{0} transactions got a suggested category; {1} were left for you || {0} transações ganharam uma categoria sugerida; {1} ficaram para você || {0} transacciones recibieron una categoría sugerida; {1} quedaron para usted
+{0} bank transactions will be recorded with the suggested category or matched to what is already in the books || {0} transações do banco serão lançadas com a categoria sugerida ou ligadas ao que já está nos lançamentos || {0} transacciones del banco se registrarán con la categoría sugerida o se enlazarán con lo que ya está en los registros
+{0} transactions recorded and {1} matched || {0} transações lançadas e {1} ligadas || {0} transacciones registradas y {1} enlazadas
+{0} depreciation entries posted || {0} lançamentos de depreciação feitos || {0} asientos de depreciación registrados
+The books will be locked through {0}. Nobody can change entries up to that date. || Os lançamentos serão travados até {0}. Ninguém consegue mudar nada até essa data. || Los registros se bloquearán hasta el {0}. Nadie podrá cambiar nada hasta esa fecha.
+Not ready: {1} items of the month close are still open || Ainda não: {1} itens do fechamento do mês continuam abertos || Todavía no: {1} ítems del cierre del mes siguen abiertos
+Books closed through {0} || Lançamentos travados até {0} || Registros cerrados hasta el {0}
+Task not found || Tarefa não encontrada || Tarea no encontrada
+Invalid area || Área inválida || Área inválida
+This task is checked by the system || Esta tarefa é marcada pelo sistema || Esta tarea la marca el sistema
+Open the screen to do this task || Abra a tela para fazer esta tarefa || Abra la pantalla para hacer esta tarea
+Open it || Abrir || Abrir
