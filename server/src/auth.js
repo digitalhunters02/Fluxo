@@ -80,6 +80,8 @@ export function authenticate(req, _res, next) {
     if (row) {
       const { skey, ...u } = row;
       if (skey !== hashed) run('UPDATE sessions SET token=? WHERE token=?', hashed, skey);
+      // quem usa continua conectado: a validade de 30 dias conta a partir do último uso (renovada no máximo 1 vez por dia)
+      run("UPDATE sessions SET created_at=CURRENT_TIMESTAMP WHERE token=? AND created_at < datetime('now','-1 day')", hashed);
       req.user = u; req.sessionKey = hashed;
       touchActivity();
     }

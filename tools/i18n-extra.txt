@@ -1929,3 +1929,6 @@ The last day is before the first day || O último dia é antes do primeiro || El
 Not enough time off balance || Saldo de férias insuficiente || Saldo de tiempo libre insuficiente
 Already marked as done || Já marcado como feito || Ya marcado como hecho
 No Utah payroll in this quarter || Nenhuma folha de Utah neste trimestre || Sin nómina de Utah en este trimestre
+Keep me signed in on this device || Manter conectado neste aparelho || Mantener la sesión en este dispositivo
+App not updating or old login stuck? Update now || O app não atualiza ou ficou preso no login antigo? Atualizar agora || ¿La app no se actualiza o quedó el inicio de sesión viejo? Actualizar ahora
+Sign in || Entrar || Iniciar sesión

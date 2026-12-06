@@ -2,7 +2,7 @@ import { t, tr, lang, LANGS, setLang } from './i18n.jsx';
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
 import { getTheme, isDark, setTheme } from './theme.js';
-import { api, getToken, setToken, setUnauthorizedHandler, setReauthHandler } from './api.js';
+import { api, getToken, setToken, setUnauthorizedHandler, setReauthHandler, forceRefresh } from './api.js';
 import { setFormat } from './format.js';
 import { ToastProvider, Loading, Button, Field, Input, Select, useAction } from './components/ui.jsx';
 import Dashboard from './pages/Dashboard.jsx';
@@ -67,7 +67,7 @@ function LangSwitch({ dark = false }) {
 
 function AuthScreen({ status, onAuth, ssoError }) {
   const [run, busy] = useAction();
-  const [f, setF] = useState({ company_name: '', name: '', email: '', password: '', demo: true, currency: 'USD', plan: 'advanced', code: '' });
+  const [f, setF] = useState({ company_name: '', name: '', email: '', password: '', demo: true, currency: 'USD', plan: 'advanced', code: '', remember: true });
   const [need2fa, setNeed2fa] = useState(false); // a conta tem verificação em dois passos: pede o código depois da senha
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   if (status.needsSetup && status.requirePayment) {
@@ -89,7 +89,7 @@ function AuthScreen({ status, onAuth, ssoError }) {
       try { return await api.post(status.needsSetup ? '/setup' : '/login', { ...f, code: need2fa ? f.code : undefined, lang }); }
       catch (err) { if (err.data?.needs_2fa && !need2fa) { setNeed2fa(true); return null; } throw err; } // 1ª vez: só abre o campo do código, sem aviso de erro
     });
-    if (r) { setToken(r.token); onAuth(); }
+    if (r) { setToken(r.token, f.remember); onAuth(); }
   };
   return (
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-brand-900 via-brand-700 to-brand-500 p-4">
@@ -100,12 +100,13 @@ function AuthScreen({ status, onAuth, ssoError }) {
         </div>
         <div className="mb-4 flex justify-end"><LangSwitch /></div>
         {((status.needsSetup && status.billing) || status.multi) && <p className="mb-3 rounded-lg bg-brand-50 p-3 text-sm text-brand-700">{t('New here?')} <a className="font-semibold underline" href="/pricing">{t('Choose a plan to get started')}</a></p>}
-        <h1 className="mb-4 text-base font-semibold">{status.needsSetup ? t('Create your owner account') : t('Sign in to {0}', [status.company])}</h1>
+        <h1 className="mb-4 text-base font-semibold">{status.needsSetup ? t('Create your owner account') : status.company ? t('Sign in to {0}', [status.company]) : t('Sign in')}</h1>
         <div className="space-y-3">
           {status.needsSetup && <><Field label={t('Company name')}><Input value={f.company_name} onChange={set('company_name')} placeholder={t('My Company LLC')} /></Field><Field label={t('Currency')}><Select value={f.currency} onChange={set('currency')}>{['USD', 'EUR', 'GBP', 'CAD', 'MXN'].map((c) => <option key={c}>{c}</option>)}</Select></Field><Field label={t('Plan')} hint={t('You can change it later in Settings')}><Select value={f.plan} onChange={set('plan')}><option value="free">Free — $0</option><option value="starter">Starter — $29</option><option value="essentials">Essentials — $65</option><option value="plus">Plus — $109</option><option value="advanced">Advanced — $269</option></Select></Field><Field label={t('Your name')}><Input required value={f.name} onChange={set('name')} /></Field></>}
           <Field label={t('Email')}><Input type="email" required autoComplete="username" value={f.email} onChange={set('email')} /></Field>
           <Field label={t('Password')} hint={status.needsSetup ? t('At least 8 characters') : ''}><Input type="password" required minLength={status.needsSetup ? 8 : 1} autoComplete={status.needsSetup ? 'new-password' : 'current-password'} value={f.password} onChange={set('password')} /></Field>
           {need2fa && !status.needsSetup && <Field label={t('Verification code')} hint={t('6-digit code from your authenticator app, or a recovery code')}><Input autoFocus inputMode="text" autoComplete="one-time-code" value={f.code} onChange={set('code')} /></Field>}
+          {!status.needsSetup && <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" data-testid="remember-me" checked={f.remember} onChange={set('remember')} />{' '}{t('Keep me signed in on this device')}</label>}
           {status.needsSetup && <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={f.demo} onChange={set('demo')} />{' '}{t('Load sample data (6 months of activity)')}</label>}
         </div>
         <Button className="mt-5 w-full" disabled={busy}>{busy ? t('Please wait…') : status.needsSetup ? t('Get started') : t('Sign in')}</Button>
@@ -113,6 +114,7 @@ function AuthScreen({ status, onAuth, ssoError }) {
         {!status.needsSetup && <button type="button" data-testid="sso-button" className="btn btn-ghost mt-3 w-full" onClick={() => (f.email ? (window.location.href = `/api/sso/start?email=${encodeURIComponent(f.email)}`) : alert(t('Type your email first, then choose single sign-on.')))}>{t('Sign in with single sign-on')}</button>}
         <div className="mt-4 flex justify-center text-center"><InstallApp /></div>
         {!status.needsSetup && <a href="/forgot" className="mt-3 block text-center text-sm text-brand-700 hover:underline">{t('Forgot your password?')}</a>}
+        {!status.needsSetup && <button type="button" data-testid="force-refresh" onClick={forceRefresh} className="mt-2 block w-full text-center text-xs text-slate-500 underline">{t('App not updating or old login stuck? Update now')}</button>}
         <LegalLinks className="mt-4 text-center text-slate-500" />
         <SupportLine className="mt-2 text-slate-500" />
       </form>

@@ -2440,5 +2440,7 @@ export default {
  "The last day is before the first day": "El último día es antes del primero",
  "Not enough time off balance": "Saldo de tiempo libre insuficiente",
  "Already marked as done": "Ya marcado como hecho",
- "No Utah payroll in this quarter": "Sin nómina de Utah en este trimestre"
+ "No Utah payroll in this quarter": "Sin nómina de Utah en este trimestre",
+ "Keep me signed in on this device": "Mantener la sesión en este dispositivo",
+ "App not updating or old login stuck? Update now": "¿La app no se actualiza o quedó el inicio de sesión viejo? Actualizar ahora"
 };
