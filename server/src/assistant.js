@@ -14,6 +14,7 @@ import * as close from './close.js';
 import * as rep from './reports.js';
 import * as gbill from './groupBilling.js';
 import { needsApproval } from './guard.js';
+import * as utah from './payrollUtah.js';
 import { hasFeature, hasAddon } from './plans.js';
 
 const { HttpError, today, addDays } = acc;
@@ -39,6 +40,8 @@ const draftInvoices = (end) => all("SELECT id, number, total FROM docs WHERE typ
 
 /* ---------------------------------- itens ---------------------------------- */
 // Cada item: area, key, feature (plano), when(period) (só aparece se true), check(period) -> { done, detail?, na? }, action, go(period, user) -> resultado
+/** Prazos de Utah em aberto que vencem até o fim do mês da lista (ou já venceram). */
+const utahDue = (p) => { const end = monthEnd(p); return utah.dueItems(end < today() ? end : today()).filter((x) => x.due <= end); };
 const ITEMS = [
   // --------------------------------- Vendas ---------------------------------
   { area: 'sales', key: 'recurring', feature: 'recurring', action: { kind: 'run' },
@@ -125,6 +128,15 @@ const ITEMS = [
       const owed = balanceOf('payroll_liab', monthEnd(p));
       return { done: owed <= 0, detail: owed };
     } },
+  // Utah (só aparece para quem tem funcionário trabalhando em Utah): aviso de contratação, imposto estadual e seguro-desemprego.
+  { area: 'payroll', key: 'new_hire', addon: 'payroll', action: { kind: 'link', link: '/payroll/utah' },
+    check: () => { const h = utah.newHires(); if (!h.rows.length) return { done: true, na: true }; return { done: h.pending === 0, detail: h.pending }; } },
+  { area: 'payroll', key: 'time_off', addon: 'payroll', action: { kind: 'link', link: '/payroll/time-off' },
+    check: () => { const d = n("SELECT COUNT(*) AS n FROM pto_requests WHERE status='pending'"); if (!d && !n('SELECT COUNT(*) AS n FROM pto_requests')) return { done: true, na: true }; return { done: d === 0, detail: d }; } },
+  { area: 'taxes', key: 'ut_withholding', addon: 'payroll', action: { kind: 'link', link: '/payroll/utah' },
+    check: (p) => { const due = utahDue(p).filter((x) => x.area === 'wh'); if (!due.length && !utah.isUtahEmployer()) return { done: true, na: true }; return { done: due.length === 0, detail: due.reduce((s, x) => s + x.amount, 0) }; } },
+  { area: 'taxes', key: 'ut_ui', addon: 'payroll', action: { kind: 'link', link: '/payroll/utah' },
+    check: (p) => { const due = utahDue(p).filter((x) => x.area === 'ui'); if (!due.length && !utah.isUtahEmployer()) return { done: true, na: true }; return { done: due.length === 0, detail: due.reduce((s, x) => s + x.amount, 0) }; } },
 
   // --------------------------------- Impostos -------------------------------
   { area: 'taxes', key: 'sales_tax', action: { kind: 'tick', link: '/reports/tax' },

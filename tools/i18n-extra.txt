@@ -1794,3 +1794,138 @@ Incorrect password || Senha incorreta || Contraseña incorrecta
 This login is already this company || Esse login já é desta empresa || Ese usuario ya es de esta empresa
 Available only with several companies || Disponível só com várias empresas || Disponible solo con varias empresas
 Your access to this company was removed || Seu acesso a esta empresa foi removido || Su acceso a esta empresa fue quitado
+Report new hires to Utah (within 20 days) || Avisar Utah das contratações (em até 20 dias) || Reportar contrataciones a Utah (en 20 días)
+Answer the time off requests || Responder os pedidos de férias || Responder las solicitudes de tiempo libre
+File and pay Utah withholding || Declarar e pagar o imposto retido de Utah || Declarar y pagar la retención de Utah
+File the Utah unemployment report (DWS) || Enviar o relatório do seguro-desemprego de Utah (DWS) || Presentar el informe de desempleo de Utah (DWS)
+Social Security || Social Security (Previdência) || Seguro Social
+Medicare || Medicare || Medicare
+Other earnings || Outros ganhos || Otros ingresos
+Pay date {0} · period {1} – {2} || Pagamento em {0} · período {1} – {2} || Pago el {0} · período {1} – {2}
+Earnings || Ganhos || Ingresos
+this pay || este pagamento || este pago
+year to date || no ano || en el año
+Pre-tax deduction || Desconto antes do imposto || Deducción antes de impuestos
+After-tax deduction || Desconto depois do imposto || Deducción después de impuestos
+Year to date: gross {0}, net {1} || No ano: bruto {0}, líquido {1} || En el año: bruto {0}, neto {1}
+Time off earned: {0} h || Férias ganhas: {0} h || Tiempo libre ganado: {0} h
+W-4 signed. It applies to your next paychecks. || W-4 assinado. Vale para os próximos pagamentos. || W-4 firmado. Aplica a sus próximos pagos.
+Form W-4 (federal withholding) || Formulário W-4 (imposto federal retido) || Formulario W-4 (retención federal)
+Last signed on {0} by {1} || Assinado por último em {0} por {1} || Firmado por última vez el {0} por {1}
+Step 1(c): filing status || Passo 1(c): estado civil para o imposto || Paso 1(c): estado civil para impuestos
+Head of household || Chefe de família || Cabeza de familia
+Step 2(c): I have two jobs in total, or I am married filing jointly and my spouse also works || Passo 2(c): tenho dois empregos no total, ou sou casado declarando junto e meu cônjuge também trabalha || Paso 2(c): tengo dos empleos en total, o estoy casado declarando en conjunto y mi cónyuge también trabaja
+Step 3: dependents credit per year ($) || Passo 3: crédito por dependentes no ano ($) || Paso 3: crédito por dependientes al año ($)
+Step 4(a): other income per year ($) || Passo 4(a): outras rendas no ano ($) || Paso 4(a): otros ingresos al año ($)
+Step 4(b): deductions per year ($) || Passo 4(b): deduções no ano ($) || Paso 4(b): deducciones al año ($)
+Step 4(c): extra withholding per paycheck ($) || Passo 4(c): retenção extra por pagamento ($) || Paso 4(c): retención adicional por pago ($)
+Use the official IRS Form W-4 instructions and worksheets to find these numbers. Utah uses the same filing status. || Use as instruções e planilhas oficiais do W-4 do IRS para achar esses números. Utah usa o mesmo estado civil. || Use las instrucciones y hojas oficiales del W-4 del IRS para obtener estos números. Utah usa el mismo estado civil.
+Under penalties of perjury, I declare that this certificate, to the best of my knowledge and belief, is true, correct, and complete. || Sob as penas de perjúrio, declaro que este certificado, até onde sei e acredito, é verdadeiro, correto e completo. || Bajo pena de perjurio, declaro que este certificado, a mi leal saber y entender, es verdadero, correcto y completo.
+Type your full name to sign || Digite seu nome completo para assinar || Escriba su nombre completo para firmar
+Sign W-4 || Assinar o W-4 || Firmar el W-4
+My address || Meu endereço || Mi dirección
+It goes on your W-2. Keep it up to date. || Ele vai no seu W-2. Mantenha atualizado. || Aparece en su W-2. Manténgala al día.
+Date of birth (optional) || Data de nascimento (opcional) || Fecha de nacimiento (opcional)
+Waiting || Aguardando || En espera
+Denied || Negado || Negado
+Cancelled || Cancelado || Cancelado
+Time off || Férias || Tiempo libre
+Balance: {0} hours || Saldo: {0} horas || Saldo: {0} horas
+You earn {0} hours each paycheck || Você ganha {0} horas a cada pagamento || Gana {0} horas en cada pago
+Request sent || Pedido enviado || Solicitud enviada
+First day || Primeiro dia || Primer día
+Last day || Último dia || Último día
+Note (optional) || Observação (opcional) || Nota (opcional)
+Ask for time off || Pedir férias || Pedir tiempo libre
+Pay stubs || Holerites || Talones de pago
+W-4 || W-4 || W-4
+This year: gross {0} · taxes {1} · net {2} || Este ano: bruto {0} · impostos {1} · líquido {2} || Este año: bruto {0} · impuestos {1} · neto {2}
+No pay stubs yet. || Ainda não há holerites. || Todavía no hay talones de pago.
+Your personal link. Do not share it. Questions about your pay: talk to {0}. || Seu link pessoal. Não compartilhe. Dúvidas sobre o pagamento: fale com {0}. || Su enlace personal. No lo comparta. Preguntas sobre su pago: hable con {0}.
+Other states: flat estimate. Utah uses the official table. || Outros estados: estimativa fixa. Utah usa a tabela oficial. || Otros estados: estimación fija. Utah usa la tabla oficial.
+Utah || Utah || Utah
+Utah withholding return (TC-941) || Declaração do imposto retido de Utah (TC-941) || Declaración de retención de Utah (TC-941)
+Utah withholding payment || Pagamento do imposto retido de Utah || Pago de retención de Utah
+Utah unemployment report (DWS) || Relatório do seguro-desemprego de Utah (DWS) || Informe de desempleo de Utah (DWS)
+W-4, state and time off || W-4, estado e férias || W-4, estado y tiempo libre
+State where they work (2 letters) || Estado onde trabalha (2 letras) || Estado donde trabaja (2 letras)
+Empty = the company state. Utah uses the official tax table. || Vazio = o estado da empresa. Utah usa a tabela oficial. || Vacío = el estado de la empresa. Utah usa la tabla oficial.
+W-4 step 4(a): other income per year || W-4 passo 4(a): outras rendas no ano || W-4 paso 4(a): otros ingresos al año
+W-4 step 4(b): deductions per year || W-4 passo 4(b): deduções no ano || W-4 paso 4(b): deducciones al año
+W-4 step 2: two jobs (box checked) || W-4 passo 2: dois empregos (caixa marcada) || W-4 paso 2: dos empleos (casilla marcada)
+Head of household on the W-4 || Chefe de família no W-4 || Cabeza de familia en el W-4
+Form I-9 checked on || Formulário I-9 conferido em || Formulario I-9 revisado el
+You keep the I-9; it is not sent to anyone. || O I-9 fica com você; não é enviado a ninguém. || Usted guarda el I-9; no se envía a nadie.
+Time off earned per pay run (hours) || Férias ganhas por folha (horas) || Tiempo libre ganado por nómina (horas)
+Time off balance (hours) || Saldo de férias (horas) || Saldo de tiempo libre (horas)
+Cancel the link? The employee will not be able to open the portal until you create a new one. || Cancelar o link? O funcionário não vai conseguir abrir o portal até você criar outro. || ¿Cancelar el enlace? El empleado no podrá abrir el portal hasta que cree uno nuevo.
+Link cancelled || Link cancelado || Enlace cancelado
+Employee portal || Portal do funcionário || Portal del empleado
+A personal link (no password) where the employee sees pay stubs, fills and signs the W-4, updates the address and asks for time off. Send it only to them. || Um link pessoal (sem senha) onde o funcionário vê os holerites, preenche e assina o W-4, atualiza o endereço e pede férias. Mande só para ele. || Un enlace personal (sin contraseña) donde el empleado ve sus talones, llena y firma el W-4, actualiza la dirección y pide tiempo libre. Envíelo solo a esa persona.
+Portal link || Link do portal || Enlace del portal
+Create a new link (the old one stops working) || Criar um link novo (o antigo para de funcionar) || Crear un enlace nuevo (el anterior deja de funcionar)
+Create the link || Criar o link || Crear el enlace
+Cancel the link || Cancelar o link || Cancelar el enlace
+W-4 signed by the employee on {0} || W-4 assinado pelo funcionário em {0} || W-4 firmado por el empleado el {0}
+Choose the bank account the tax was paid from || Escolha a conta de onde o imposto foi pago || Elija la cuenta desde la que se pagó el impuesto
+Marked as done || Marcado como feito || Marcado como hecho
+Mark as done || Marcar como feito || Marcar como hecho
+Period {0} · amount {1} · due {2} || Período {0} · valor {1} · vence {2} || Período {0} · monto {1} · vence {2}
+Date you filed or paid || Data em que declarou ou pagou || Fecha en que declaró o pagó
+Confirmation number (optional) || Número de confirmação (opcional) || Número de confirmación (opcional)
+Also record the payment in my books || Registrar também o pagamento nos meus livros || Registrar también el pago en mis libros
+Utah accounts and rates || Contas e alíquotas de Utah || Cuentas y tasas de Utah
+Utah withholding account (ends in WTH) || Conta de imposto retido de Utah (termina em WTH) || Cuenta de retención de Utah (termina en WTH)
+Utah unemployment (DWS) account || Conta do seguro-desemprego de Utah (DWS) || Cuenta de desempleo de Utah (DWS)
+Unemployment rate (%) || Alíquota do seguro-desemprego (%) || Tasa de desempleo (%)
+From your DWS rate notice || Do aviso de alíquota da DWS || De su aviso de tasa de DWS
+How you pay the withholding || Como você paga o imposto retido || Cómo paga la retención
+Automatic (monthly from $1,000 a month) || Automático (mensal a partir de US$ 1.000 por mês) || Automático (mensual desde $1,000 al mes)
+Undo “done”? || Desfazer o “feito”? || ¿Deshacer “hecho”?
+Done {0} || Feito {0} || Hecho {0}
+Late || Atrasado || Atrasado
+File downloaded || Arquivo baixado || Archivo descargado
+Utah: Fluxo calculates the state tax with the official table ({0}) and shows what to file and pay. You file and pay at tap.utah.gov (withholding) and jobs.utah.gov (unemployment and new hires). || Utah: o Fluxo calcula o imposto estadual pela tabela oficial ({0}) e mostra o que declarar e pagar. Você declara e paga em tap.utah.gov (imposto retido) e jobs.utah.gov (seguro-desemprego e contratações). || Utah: Fluxo calcula el impuesto estatal con la tabla oficial ({0}) y muestra qué declarar y pagar. Usted declara y paga en tap.utah.gov (retención) y jobs.utah.gov (desempleo y contrataciones).
+Your company state is not Utah. Set it in Payroll > Tax forms (employer details) if your business is in Utah. || O estado da sua empresa não é Utah. Ajuste em Folha de pagamento > Formulários de impostos (dados do empregador) se a empresa é de Utah. || El estado de su empresa no es Utah. Ajústelo en Nómina > Formularios de impuestos (datos del empleador) si su negocio está en Utah.
+New hire report (within 20 days) || Aviso de contratação (em até 20 dias) || Reporte de contratación (en 20 días)
+Missing in the employer details: {0} || Falta nos dados do empregador: {0} || Falta en los datos del empleador: {0}
+Report by || Avisar até || Reportar antes del
+SSN || SSN || SSN
+No one hired in Utah in the last 12 months. || Ninguém contratado em Utah nos últimos 12 meses. || Nadie contratado en Utah en los últimos 12 meses.
+Reported {0} || Avisado {0} || Reportado {0}
+To report || A avisar || Por reportar
+I reported it || Já avisei || Ya lo reporté
+Report at jobs.utah.gov/ui/employer → “Report New Hires”: employee name, address, SSN and hire date; your company name, address and EIN. || Avise em jobs.utah.gov/ui/employer → “Report New Hires”: nome, endereço, SSN e data de contratação do funcionário; nome, endereço e EIN da empresa. || Reporte en jobs.utah.gov/ui/employer → “Report New Hires”: nombre, dirección, SSN y fecha de contratación del empleado; nombre, dirección y EIN de su empresa.
+Utah withholding ({0} payments) || Imposto retido de Utah (pagamentos {0}) || Retención de Utah (pagos {0})
+monthly || mensais || mensuales
+quarterly || trimestrais || trimestrales
+No Utah payroll this year. || Nenhuma folha de Utah neste ano. || Sin nómina de Utah este año.
+With the annual reconciliation and the W-2s || Com a conciliação anual e os W-2 || Con la conciliación anual y los W-2
+Return only: the payments are monthly || Só a declaração: os pagamentos são mensais || Solo la declaración: los pagos son mensuales
+File every period, even with no tax. On the W-2 (box 15) use your Utah withholding account number. || Declare todo período, mesmo sem imposto. No W-2 (quadro 15) use o número da sua conta de imposto retido de Utah. || Declare cada período, aunque no haya impuesto. En el W-2 (casilla 15) use su número de cuenta de retención de Utah.
+Utah unemployment (wage base {0} per employee) || Seguro-desemprego de Utah (teto de {0} por funcionário) || Desempleo de Utah (base salarial de {0} por empleado)
+Total wages || Salários totais || Salarios totales
+Excess || Excedente || Excedente
+Taxable || Tributável || Gravable
+Contribution || Contribuição || Contribución
+Rate missing || Falta a alíquota || Falta la tasa
+Download the wage list with full SSNs? Check the amounts first. || Baixar a lista de salários com os SSN completos? Confira os valores antes. || ¿Descargar la lista de salarios con los SSN completos? Revise los montos antes.
+Wage list (CSV) || Lista de salários (CSV) || Lista de salarios (CSV)
+File the quarterly report and the wage list at jobs.utah.gov. Check that the file matches the upload format DWS asks for. || Envie o relatório trimestral e a lista de salários em jobs.utah.gov. Confira se o arquivo bate com o formato que a DWS pede. || Presente el informe trimestral y la lista de salarios en jobs.utah.gov. Verifique que el archivo coincida con el formato que pide DWS.
+{0} has only {1} hours. Approve anyway (the balance goes negative)? || {0} tem só {1} horas. Aprovar mesmo assim (o saldo fica negativo)? || {0} tiene solo {1} horas. ¿Aprobar de todos modos (el saldo queda negativo)?
+Dates || Datas || Fechas
+Note || Observação || Nota
+No time off requests yet. Employees ask from their portal link. || Ainda não há pedidos de férias. O funcionário pede pelo link do portal. || Todavía no hay solicitudes. Los empleados piden desde su enlace del portal.
+Deny || Negar || Negar
+Employer name || Nome do empregador || Nombre del empleador
+Employer address || Endereço do empregador || Dirección del empleador
+Employer EIN || EIN do empregador || EIN del empleador
+This link is not valid anymore. Ask your employer for a new one. || Este link não vale mais. Peça um novo ao seu empregador. || Este enlace ya no es válido. Pida uno nuevo a su empleador.
+Choose your filing status || Escolha o estado civil para o imposto || Elija su estado civil para impuestos
+Type your full name to sign || Digite seu nome completo para assinar || Escriba su nombre completo para firmar
+Confirm the statement before signing || Confirme a declaração antes de assinar || Confirme la declaración antes de firmar
+Enter the hours (up to 400) || Digite as horas (até 400) || Escriba las horas (hasta 400)
+The last day is before the first day || O último dia é antes do primeiro || El último día es antes del primero
+Not enough time off balance || Saldo de férias insuficiente || Saldo de tiempo libre insuficiente
+Already marked as done || Já marcado como feito || Ya marcado como hecho
+No Utah payroll in this quarter || Nenhuma folha de Utah neste trimestre || Sin nómina de Utah en este trimestre

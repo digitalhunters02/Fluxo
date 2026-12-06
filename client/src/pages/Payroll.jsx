@@ -9,6 +9,7 @@ import { download } from '../csv.js';
 import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select, Table, Tabs, useAction, useLoad } from '../components/ui.jsx';
 import { SearchBox, useSearch } from '../components/search.jsx';
 import { useAuth } from '../App.jsx';
+import { UtahTab, TimeOffTab, EmployeeFullFields, EmployeePortalCard, fullDefaults } from './PayrollUtah.jsx';
 import { Deposits, EmployeeBankCard, EmployeeExtraFields, FilesAudit, NachaModal, TaxForms, TaxTableBanner } from './PayrollPlanB.jsx';
 
 const COMPONENT = {
@@ -27,10 +28,11 @@ function EmployeeModal({ emp, onClose, onSaved, onBankChanged }) {
   const [run, busy] = useAction();
   const [f, setF] = useState({ name: '', email: '', tax_id: '', position: '', hire_date: today(), pay_basis: 'year', pay_rate: '', frequency: 'biweekly', filing_status: 'single', credits: '0',
     extra_withholding: '0', state_pct: '0', pretax_deduction: '0', other_deduction: '0', other_deduction_label: '', active: true, address: '', city: '', state: '', zip: '', w2_box12_code: 'D',
-    ...(emp ? { ...emp, pay_rate: fromCents(emp.pay_rate), credits: fromCents(emp.credits), extra_withholding: fromCents(emp.extra_withholding), pretax_deduction: fromCents(emp.pretax_deduction), other_deduction: fromCents(emp.other_deduction), active: !!emp.active } : {}) });
+    ...fullDefaults(emp),
+    ...(emp ? { ...emp, ...fullDefaults(emp), pay_rate: fromCents(emp.pay_rate), credits: fromCents(emp.credits), extra_withholding: fromCents(emp.extra_withholding), pretax_deduction: fromCents(emp.pretax_deduction), other_deduction: fromCents(emp.other_deduction), active: !!emp.active } : {}) });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = async () => {
-    const body = { ...f, pay_rate: toCents(f.pay_rate), credits: toCents(f.credits), extra_withholding: toCents(f.extra_withholding), pretax_deduction: toCents(f.pretax_deduction), other_deduction: toCents(f.other_deduction), state_pct: Number(f.state_pct) || 0 };
+    const body = { ...f, pay_rate: toCents(f.pay_rate), credits: toCents(f.credits), extra_withholding: toCents(f.extra_withholding), pretax_deduction: toCents(f.pretax_deduction), other_deduction: toCents(f.other_deduction), state_pct: Number(f.state_pct) || 0, w4_other_income: toCents(f.w4_other_income), w4_deductions: toCents(f.w4_deductions), pto_accrual: Number(f.pto_accrual) || 0, pto_balance: Number(f.pto_balance) || 0 };
     const r = await run(() => (emp ? api.put(`/payroll/employees/${emp.id}`, body) : api.post('/payroll/employees', body)), t('Employee saved'));
     if (r) onSaved();
   };
@@ -49,13 +51,15 @@ function EmployeeModal({ emp, onClose, onSaved, onBankChanged }) {
         <Field label={t('Federal filing status (W-4)')}><Select value={f.filing_status} onChange={set('filing_status')}><option value="single">{t('Single or married filing separately')}</option><option value="married">{t('Married filing jointly')}</option></Select></Field>
         <Field label={t('W-4 step 3: yearly credits')} hint={t('e.g. child tax credit')}><Input inputMode="decimal" value={f.credits} onChange={set('credits')} /></Field>
         <Field label={t('Extra withholding per paycheck')}><Input inputMode="decimal" value={f.extra_withholding} onChange={set('extra_withholding')} /></Field>
-        <Field label={t('State income tax rate (%)')} hint={t('Flat estimate; check your state')}><Input inputMode="decimal" value={f.state_pct} onChange={set('state_pct')} /></Field>
+        <Field label={t('State income tax rate (%)')} hint={t('Other states: flat estimate. Utah uses the official table.')}><Input inputMode="decimal" value={f.state_pct} onChange={set('state_pct')} /></Field>
         <Field label={t('Pre-tax deduction per paycheck')} hint={t('e.g. 401(k): lowers income tax only')}><Input inputMode="decimal" value={f.pretax_deduction} onChange={set('pretax_deduction')} /></Field>
         <Field label={t('After-tax deduction per paycheck')}><Input inputMode="decimal" value={f.other_deduction} onChange={set('other_deduction')} /></Field>
         <Field label={t('After-tax deduction label')}><Input value={f.other_deduction_label} onChange={set('other_deduction_label')} placeholder={t('e.g. Health plan')} /></Field>
         <EmployeeExtraFields f={f} set={set} />
         {emp && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={set('active')} /> {t('Active employee')}</label>}
+        <EmployeeFullFields f={f} set={set} />
         <EmployeeBankCard emp={emp} onChanged={onBankChanged} />
+        <EmployeePortalCard emp={emp} onChanged={onBankChanged} />
       </div>
     </Modal>
   );
@@ -66,8 +70,8 @@ function Employees() {
   const { data, loading, error, reload } = useLoad(() => api.get('/payroll/employees'));
   const [edit, setEdit] = useState(null);
   const [q, setQ, search] = useSearch();
-  if (loading) return <Loading />;
-  if (error) return <ErrorBox error={error} retry={reload} />;
+  if (loading && !data) return <Loading />;
+  if (!data) return <ErrorBox error={error} retry={reload} />;
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><SearchBox className="w-full max-w-sm" value={q} onChange={setQ} placeholder={t('Search employees…')} />{can('payroll', true) && <Button onClick={() => setEdit({})}>{t('+ New employee')}</Button>}</div>
@@ -347,8 +351,8 @@ export default function Payroll() {
       <PageHeader title={t('Payroll')} subtitle={t('U.S. payroll: Fluxo calculates and prepares the files; you pay, upload and file. Fluxo never moves money.')} />
       <AssistantChecklist area="payroll" compact />
       <TaxTableBanner />
-      <Tabs tabs={[['runs', t('Pay runs')], ['employees', t('Employees')], ['taxes', t('Taxes owed')], ['deposits', t('Tax deposits')], ['forms', t('Tax forms')], ['reports', t('Reports')], ['files', t('Audit: payroll files')]]} value={tab} onChange={(k) => nav(`/payroll/${k}`)} />
-      {tab === 'runs' && <Runs />}{tab === 'employees' && <Employees />}{tab === 'taxes' && <Liabilities />}{tab === 'deposits' && <Deposits />}{tab === 'forms' && <TaxForms />}{tab === 'reports' && <Reports />}{tab === 'files' && <FilesAudit />}
+      <Tabs tabs={[['runs', t('Pay runs')], ['employees', t('Employees')], ['taxes', t('Taxes owed')], ['deposits', t('Tax deposits')], ['forms', t('Tax forms')], ['reports', t('Reports')], ['utah', t('Utah')], ['time-off', t('Time off')], ['files', t('Audit: payroll files')]]} value={tab} onChange={(k) => nav(`/payroll/${k}`)} />
+      {tab === 'runs' && <Runs />}{tab === 'employees' && <Employees />}{tab === 'taxes' && <Liabilities />}{tab === 'deposits' && <Deposits />}{tab === 'forms' && <TaxForms />}{tab === 'reports' && <Reports />}{tab === 'utah' && <UtahTab />}{tab === 'time-off' && <TimeOffTab />}{tab === 'files' && <FilesAudit />}
     </>
   );
 }

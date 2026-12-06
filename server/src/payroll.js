@@ -3,6 +3,7 @@
 import { all, get, run, insert, tx, getSetting } from './db.js';
 import { classifyMethod, isPlatformMethod } from './contractorPay.js';
 import { mask as maskTaxId } from './taxid.js';
+import { stateWithholding, workStateOf, utahUiBase } from './stateTax.js';
 import { HttpError, postEntry, removeEntries, sysAccount, isDate, cents, today, memoText } from './accounting.js';
 
 const bad = (m) => new HttpError(400, m);
@@ -83,14 +84,19 @@ export function computeLine(emp, inp = {}, { type = 'regular', ytdGross = 0, sut
   let fit;
   if (type === 'bonus') fit = R(fitWages * P.supplementalRate);
   else {
-    const annual = fitWages * ppy;
-    const taxable = Math.max(0, annual - P.stdDeduction[emp.filing_status]);
-    const annualTax = Math.max(0, bracketTax(taxable, P.brackets[emp.filing_status]) - (emp.credits || 0));
+    // W-4 (2020+): passo 2 (dois empregos) usa metade da dedução e das faixas, como as tabelas "Step 2 Checkbox" da Pub. 15-T;
+    // passo 4(a) soma outras rendas e 4(b) desconta deduções (valores anuais).
+    const half = emp.w4_multiple_jobs ? 0.5 : 1;
+    const annual = fitWages * ppy + (emp.w4_other_income || 0);
+    const taxable = Math.max(0, annual - P.stdDeduction[emp.filing_status] * half - (emp.w4_deductions || 0));
+    const brackets = half === 1 ? P.brackets[emp.filing_status] : P.brackets[emp.filing_status].map(([u, r]) => [u * half, r]);
+    const annualTax = Math.max(0, bracketTax(taxable, brackets) - (emp.credits || 0));
     fit = R(annualTax / ppy);
   }
   fit += emp.extra_withholding || 0;
   push(ee, 'fit', Math.min(fit, fitWages));
-  push(ee, 'sit', R((fitWages * (emp.state_pct || 0)) / 100));
+  const stx = stateWithholding(emp, fitWages);
+  push(ee, 'sit', stx.amount);
 
   // Encargos do empregador: FUTA (federal) e SUTA (estadual)
   push(er, 'futa', R(Math.min(gross, Math.max(0, P.futaWageBase - ytdGross)) * P.futaRate));
@@ -101,12 +107,16 @@ export function computeLine(emp, inp = {}, { type = 'regular', ytdGross = 0, sut
   if (net < 0) throw bad(`Deductions exceed gross pay for ${emp.name}`);
   return {
     hours, overtime_hours: otHours, bonus, other_earnings: other, pretax_deduction: pretax, other_deduction: otherDed, gross, net,
-    details: { regular, overtime, ee, er, deduction: otherDed, deduction_label: emp.other_deduction_label || '', bases: { ss: ssWages, med: gross, fit: fitWages }, year },
+    details: { regular, overtime, ee, er, deduction: otherDed, deduction_label: emp.other_deduction_label || '', bases: { ss: ssWages, med: gross, fit: fitWages }, year, state: stx.state || '', state_method: stx.method },
     ee_total: eeTotal, er_total: erTotal,
   };
 }
 
-const sutaCfg = () => ({ rate: Number(getSetting('payroll_suta_rate', 0)), base: cents(getSetting('payroll_suta_base', 0)) });
+/** Seguro-desemprego estadual: alíquota da empresa (aviso do estado) e teto anual; em Utah, sem teto digitado, usa o oficial do ano. */
+export const sutaCfg = (year = new Date().getFullYear()) => {
+  const base = cents(getSetting('payroll_suta_base', 0));
+  return { rate: Number(getSetting('payroll_suta_rate', 0)), base: base || (workStateOf(null) === 'UT' ? utahUiBase(year) : 0) };
+};
 const yearOf = (d) => Number(d.slice(0, 4));
 
 function validateRunInput(input) {
@@ -124,7 +134,7 @@ export function buildLines(input, runId = 0) {
     if (!emp || !emp.active) throw bad('Employee not found or inactive');
     if (seen.has(emp.id)) throw bad(`${emp.name} appears twice in this pay run`);
     seen.add(emp.id);
-    const c = computeLine(emp, l, { type: input.type || 'regular', ytdGross: ytdFor(emp.id, year, runId), suta: sutaCfg(), year });
+    const c = computeLine(emp, l, { type: input.type || 'regular', ytdGross: ytdFor(emp.id, year, runId), suta: sutaCfg(year), year });
     return { employee_id: emp.id, employee_name: emp.name, ...c };
   });
 }
@@ -192,6 +202,11 @@ export function finalizeRun(id, paid_from_id, user) {
     postEntry({ date: saved.pay_date, memo: `${memoText('payroll')} ${saved.period_start} – ${saved.period_end}`, source_type: 'payroll', source_id: id, user_id: user?.id,
       lines: [{ account_id: wageAccount(), debit: saved.gross }, { account_id: exp, debit: saved.employer_taxes }, { account_id: bank.id, credit: saved.net }, { account_id: liab, credit: withheld }] });
     run("UPDATE pay_runs SET status='final', paid_from_id=? WHERE id=?", bank.id, id);
+    // férias: cada folha regular soma as horas por período do cadastro (guardadas na linha para desfazer se a folha for anulada)
+    if (saved.type !== 'bonus') for (const l of saved.lines) {
+      const acc = Number(get('SELECT pto_accrual FROM employees WHERE id=?', l.employee_id)?.pto_accrual || 0);
+      if (acc > 0) { run('UPDATE employees SET pto_balance=pto_balance+? WHERE id=?', acc, l.employee_id); run('UPDATE pay_run_lines SET pto_accrued=? WHERE run_id=? AND employee_id=?', acc, id, l.employee_id); }
+    }
     return loadRun(id);
   });
 }
@@ -210,6 +225,7 @@ export function voidRun(id) {
     if (r.status !== 'final') throw bad('Only finalized pay runs can be voided');
     removeEntries('payroll', id);
     run("UPDATE pay_runs SET status='void' WHERE id=?", id);
+    for (const l of all('SELECT employee_id, pto_accrued FROM pay_run_lines WHERE run_id=? AND pto_accrued>0', id)) run('UPDATE employees SET pto_balance=pto_balance-? WHERE id=?', l.pto_accrued, l.employee_id);
     for (const l of liabilities()) if (l.outstanding < 0) throw bad('Some of this payroll’s taxes were already remitted. Delete those remittances first.');
     return loadRun(id);
   });

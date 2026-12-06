@@ -36,6 +36,9 @@ import * as accPack from './accountantPack.js';
 import * as gbill from './groupBilling.js';
 import * as assistant from './assistant.js';
 import * as askMod from './ask.js';
+import * as portal from './employeePortal.js';
+import * as utah from './payrollUtah.js';
+import { requireAdmin as payrollAdmin, requireReview, logFile, sendFile } from './payrollPlanB.js';
 import { cleanPerms, authenticate, requireAuth, can, audit, MODULES, effectivePerms, hashPassword, verifyPassword, createSession, endSession, publicUser, ROLES, rateLimitLogin, clearAttempts, listUsers } from './auth.js';
 import * as twofa from './twofa.js';
 import { applyPreview, blockInPreview, isPlatformOwner } from './owner.js';
@@ -360,6 +363,18 @@ api.post('/admin/backups/run', admin.requireAdmin, wrap((_req, res) => { const r
 api.get('/admin/enabled', wrap((_req, res) => ok(res, { enabled: admin.adminEnabled() })));
 
 // visualização pública de documento (link compartilhável)
+/* ------------------------- portal do funcionário (link pessoal, sem senha) ------------------------- */
+const portalEmp = (req) => {
+  const e = hasFeature('payroll') ? portal.employeeByToken(req.params.token) : null;
+  if (!e) throw new HttpError(404, 'This link is not valid anymore. Ask your employer for a new one.');
+  return e;
+};
+api.get('/public/employee/:token', publicTenant, wrap((req, res) => { res.set('Cache-Control', 'no-store'); ok(res, portal.portalData(portalEmp(req))); }));
+api.get('/public/employee/:token/stub/:run', publicTenant, wrap((req, res) => { res.set('Cache-Control', 'no-store'); ok(res, portal.paystub(portalEmp(req), Number(req.params.run))); }));
+api.post('/public/employee/:token/w4', publicTenant, wrap((req, res) => { const e = portalEmp(req); rateLimitLogin(`w4|${e.id}`); ok(res, portal.submitW4(e, req.body)); }));
+api.post('/public/employee/:token/contact', publicTenant, wrap((req, res) => { const e = portalEmp(req); rateLimitLogin(`contact|${e.id}`); portal.updateContact(e, req.body || {}); ok(res, portal.portalData(portal.employeeByToken(req.params.token))); }));
+api.post('/public/employee/:token/time-off', publicTenant, wrap((req, res) => { const e = portalEmp(req); rateLimitLogin(`pto|${e.id}`); portal.requestTimeOff(e, req.body || {}); ok(res, portal.portalData(e)); }));
+api.delete('/public/employee/:token/time-off/:rid', publicTenant, wrap((req, res) => { const e = portalEmp(req); portal.cancelTimeOff(e, Number(req.params.rid)); ok(res, portal.portalData(e)); }));
 api.get('/public/doc/:token', publicTenant, wrap((req, res) => {
   const row = get("SELECT id FROM docs WHERE share_token=? AND type IN ('invoice','estimate','credit')", req.params.token);
   if (!row) throw new HttpError(404, 'Document not found');
@@ -969,8 +984,19 @@ const empFields = (b, cur) => {
   return [b.name.trim(), b.email || '', taxid.prepareTaxId(b.tax_id, cur?.tax_id, { strict: true }), b.position || '', b.hire_date, b.pay_basis, rate, b.frequency, b.filing_status, cents(b.credits || 0), cents(b.extra_withholding || 0), pct,
     cents(b.pretax_deduction || 0), cents(b.other_deduction || 0), b.other_deduction_label || '', String(b.address ?? cur?.address ?? '').trim().slice(0, 120), String(b.city ?? cur?.city ?? '').trim().slice(0, 60), st, zip, box12];
 };
+/** Campos da folha completa (só os que vieram): estado onde trabalha, W-4 passos 2 e 4, data de nascimento, I-9 e férias. */
+function saveEmpExtra(eid, b) {
+  const set = (col, v) => run(`UPDATE employees SET ${col}=? WHERE id=?`, v, eid);
+  if ('work_state' in b) { const ws = String(b.work_state || '').trim().toUpperCase(); if (ws && !/^[A-Z]{2}$/.test(ws)) throw bad('State must be the 2-letter abbreviation'); set('work_state', ws); }
+  if ('w4_multiple_jobs' in b) set('w4_multiple_jobs', b.w4_multiple_jobs ? 1 : 0);
+  if ('w4_head_of_household' in b) set('w4_head_of_household', b.w4_head_of_household ? 1 : 0);
+  for (const k of ['w4_other_income', 'w4_deductions']) if (k in b) { const c = cents(b[k] || 0); if (c < 0) throw bad('Amounts cannot be negative'); set(k, c); }
+  for (const k of ['birth_date', 'i9_done_at']) if (k in b) { if (b[k] && !isDate(b[k])) throw bad('Invalid date'); set(k, k === 'birth_date' ? (b[k] || '') : (b[k] || null)); }
+  if ('pto_accrual' in b) { const v = Number(b.pto_accrual || 0); if (!(v >= 0 && v <= 80)) throw bad('Time off per pay run must be between 0 and 80 hours'); set('pto_accrual', v); }
+  if ('pto_balance' in b) { const v = Number(b.pto_balance || 0); if (!(v >= -400 && v <= 2000)) throw bad('Invalid time off balance'); set('pto_balance', Math.round(v * 100) / 100); }
+}
 /** Funcionário para a API: SSN mascarado; conta bancária nunca sai (só "tem conta" e, para o dono, o final). */
-const publicEmp = (req) => (e) => publicBank(taxid.publicTaxId(e), req.user?.role === 'owner');
+const publicEmp = (req) => (e) => { const { portal_token, ...rest } = publicBank(taxid.publicTaxId(e), req.user?.role === 'owner'); return { ...rest, has_portal: !!portal_token }; };
 api.get('/payroll/employees', can('payroll'), wrap((req, res) => ok(res, all('SELECT * FROM employees ORDER BY active DESC, name').map(publicEmp(req)))));
 api.get('/payroll/employees/:id/tax-id', can('payroll'), wrap((req, res) => {
   if (req.user?.role !== 'owner') throw new HttpError(403, 'Only the owner can view full SSN/EIN numbers');
@@ -979,12 +1005,12 @@ api.get('/payroll/employees/:id/tax-id', can('payroll'), wrap((req, res) => {
 }));
 api.post('/payroll/employees', can('payroll', true), wrap((req, res) => {
   const nid = insert('INSERT INTO employees(name,email,tax_id,position,hire_date,pay_basis,pay_rate,frequency,filing_status,credits,extra_withholding,state_pct,pretax_deduction,other_deduction,other_deduction_label,address,city,state,zip,w2_box12_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', ...empFields(req.body));
-  audit(req, 'create', 'employee', nid, req.body.name); billing.syncPayrollSeats().catch((e) => console.error('billing seats', e.message)); ok(res, publicEmp(req)(get('SELECT * FROM employees WHERE id=?', nid)));
+  saveEmpExtra(nid, req.body); audit(req, 'create', 'employee', nid, req.body.name); billing.syncPayrollSeats().catch((e) => console.error('billing seats', e.message)); ok(res, publicEmp(req)(get('SELECT * FROM employees WHERE id=?', nid)));
 }));
 api.put('/payroll/employees/:id', can('payroll', true), wrap((req, res) => {
   const eid = id(req); const curEmp = get('SELECT * FROM employees WHERE id=?', eid); if (!curEmp) throw new HttpError(404, 'Employee not found');
   run('UPDATE employees SET name=?,email=?,tax_id=?,position=?,hire_date=?,pay_basis=?,pay_rate=?,frequency=?,filing_status=?,credits=?,extra_withholding=?,state_pct=?,pretax_deduction=?,other_deduction=?,other_deduction_label=?,address=?,city=?,state=?,zip=?,w2_box12_code=?,active=? WHERE id=?', ...empFields(req.body, curEmp), req.body.active === false ? 0 : 1, eid);
-  audit(req, 'update', 'employee', eid); billing.syncPayrollSeats().catch((e) => console.error('billing seats', e.message)); ok(res, publicEmp(req)(get('SELECT * FROM employees WHERE id=?', eid)));
+  saveEmpExtra(eid, req.body); audit(req, 'update', 'employee', eid); billing.syncPayrollSeats().catch((e) => console.error('billing seats', e.message)); ok(res, publicEmp(req)(get('SELECT * FROM employees WHERE id=?', eid)));
 }));
 api.get('/payroll/runs', can('payroll'), wrap((_req, res) => ok(res, all('SELECT * FROM pay_runs ORDER BY pay_date DESC, id DESC LIMIT 200'))));
 api.get('/payroll/runs/:id', can('payroll'), wrap((req, res) => { const r = pay.loadRun(id(req)); if (!r) throw new HttpError(404, 'Pay run not found'); ok(res, r); }));
@@ -999,7 +1025,25 @@ api.post('/payroll/remit', can('payroll', true), wrap((req, res) => { const r = 
 api.get('/payroll/reports/summary', can('payroll'), wrap((req, res) => { const [f, t] = range(req); ok(res, pay.payrollSummary(f, t)); }));
 api.get('/payroll/reports/941', can('payroll'), wrap((req, res) => ok(res, pay.form941(Number(req.query.year) || new Date().getFullYear(), Number(req.query.quarter) || 1))));
 api.get('/payroll/reports/w2', can('payroll'), wrap((req, res) => ok(res, pay.w2Summary(Number(req.query.year) || new Date().getFullYear()))));
-registerPayrollPlanB(api, { wrap, ok, can, audit, id }); // depósito direto (NACHA), depósitos federais, 941/940, W-2/EFW2, 1099, vigia das tabelas
+registerPayrollPlanB(api, { wrap, ok, can, audit, id });
+/* --------- folha completa: Utah (imposto estadual, seguro-desemprego, aviso de contratação), portal do funcionário e férias --------- */
+const yearQ = (req) => { const y = Number(req.query.year || req.body?.year) || new Date().getFullYear(); if (y < 2000 || y > 2100) throw bad('Invalid year'); return y; };
+api.get('/payroll/utah', can('payroll'), wrap((req, res) => ok(res, utah.overview(yearQ(req)))));
+api.put('/payroll/utah/settings', can('payroll', true), payrollAdmin, wrap((req, res) => { const r = utah.saveUtahSettings(req.body || {}); audit(req, 'update', 'utah_settings', null, ''); ok(res, r); }));
+api.post('/payroll/utah/filed', can('payroll', true), wrap((req, res) => { const r = utah.markFiled(req.body || {}, req.user); audit(req, 'filed', 'utah', null, `${req.body?.kind} ${req.body?.period}`); ok(res, r); }));
+api.delete('/payroll/utah/filed/:kind/:period', can('payroll', true), wrap((req, res) => { utah.unmarkFiled(req.params.kind, req.params.period); audit(req, 'unfiled', 'utah', null, `${req.params.kind} ${req.params.period}`); ok(res, {}); }));
+api.post('/payroll/utah/dws-csv', can('payroll', true), payrollAdmin, wrap((req, res) => {
+  requireReview(req);
+  const y = yearQ(req), q = Number(req.body?.quarter), f = utah.dwsCsv(y, q), name = `utah-dws-wage-list-${y}-Q${q}.csv`;
+  logFile(req, 'ut_dws_csv', `${y}-Q${q}`, name, f.text, f.totals);
+  sendFile(res, name, 'text/csv; charset=utf-8', Buffer.from(f.text, 'utf8'));
+}));
+api.post('/payroll/utah/new-hires/:id', can('payroll', true), wrap((req, res) => { const r = utah.markNewHire(id(req), req.body?.date || today(), req.body?.done !== false); audit(req, 'new_hire_report', 'employee', id(req), req.body?.done === false ? 'undo' : 'reported'); ok(res, r); }));
+api.post('/payroll/employees/:id/portal', can('payroll', true), wrap((req, res) => { const raw = portal.createLink(id(req)); audit(req, 'portal_link', 'employee', id(req), 'created'); ok(res, { token: withSlug(raw) }); }));
+api.delete('/payroll/employees/:id/portal', can('payroll', true), wrap((req, res) => { portal.revokeLink(id(req)); audit(req, 'portal_link', 'employee', id(req), 'revoked'); ok(res, {}); }));
+api.get('/payroll/time-off', can('payroll'), wrap((_req, res) => ok(res, portal.listTimeOff())));
+api.post('/payroll/time-off/:id', can('payroll', true), wrap((req, res) => { const r = portal.decideTimeOff(id(req), req.body?.decision, req.user, { allowNegative: req.body?.allow_negative === true }); audit(req, r.status, 'time_off', r.id, `${r.hours}h`); ok(res, r); }));
+ // depósito direto (NACHA), depósitos federais, 941/940, W-2/EFW2, 1099, vigia das tabelas
 api.get('/reports/1099', can('reports'), requireFeature('contractors_1099'), wrap((req, res) => ok(res, pay.report1099(Number(req.query.year) || new Date().getFullYear()))));
 
 /* ------------------- orçamento, classes, papéis, fechamento -------------------- */

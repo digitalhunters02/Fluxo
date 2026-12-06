@@ -206,6 +206,10 @@ CREATE TABLE IF NOT EXISTS tax_rates (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, state TEXT NOT NULL DEFAULT '', rate REAL NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS assistant_ticks (period TEXT NOT NULL, key TEXT NOT NULL, done_by TEXT, done_at TEXT, PRIMARY KEY (period, key));
+CREATE TABLE IF NOT EXISTS pto_requests (id INTEGER PRIMARY KEY, employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE, start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+  hours REAL NOT NULL, note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','denied','cancelled')), decided_by TEXT, decided_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS state_filings (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, period TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, done_date TEXT NOT NULL, confirmation TEXT NOT NULL DEFAULT '',
+  remittance_id INTEGER, by_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(kind, period));
 CREATE TABLE IF NOT EXISTS assistant_runs (id INTEGER PRIMARY KEY, period TEXT NOT NULL, key TEXT NOT NULL, by_name TEXT, message TEXT, vars TEXT, data TEXT, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS idx_assistant_runs ON assistant_runs(period, key);
 CREATE TABLE IF NOT EXISTS close_tasks (
@@ -298,6 +302,22 @@ export function openDb(file) {
   addColumn('employees', 'state', "TEXT NOT NULL DEFAULT ''");
   addColumn('employees', 'zip', "TEXT NOT NULL DEFAULT ''");
   addColumn('employees', 'w2_box12_code', "TEXT NOT NULL DEFAULT 'D'");
+  // folha completa (06/12): estado onde trabalha, W-4 inteiro, aviso de contratação, I-9, férias e portal do funcionário
+  addColumn('employees', 'work_state', "TEXT NOT NULL DEFAULT ''");
+  addColumn('employees', 'w4_multiple_jobs', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('employees', 'w4_other_income', 'INTEGER NOT NULL DEFAULT 0');      // passo 4(a), anual, centavos
+  addColumn('employees', 'w4_deductions', 'INTEGER NOT NULL DEFAULT 0');        // passo 4(b), anual, centavos
+  addColumn('employees', 'w4_head_of_household', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('employees', 'w4_signed_at', 'TEXT');
+  addColumn('employees', 'w4_signed_name', "TEXT NOT NULL DEFAULT ''");
+  addColumn('employees', 'birth_date', "TEXT NOT NULL DEFAULT ''");
+  addColumn('employees', 'new_hire_reported_at', 'TEXT');
+  addColumn('employees', 'i9_done_at', 'TEXT');
+  addColumn('employees', 'pto_balance', 'REAL NOT NULL DEFAULT 0');
+  addColumn('employees', 'pto_accrual', 'REAL NOT NULL DEFAULT 0');             // horas por folha regular
+  addColumn('employees', 'portal_token', "TEXT NOT NULL DEFAULT ''");           // resumo (SHA-256) do link do portal
+  addColumn('employees', 'portal_created_at', 'TEXT');
+  addColumn('pay_run_lines', 'pto_accrued', 'REAL NOT NULL DEFAULT 0');
   addColumn('payroll_remittances', 'deposit_id', 'INTEGER');
   ensurePhotoSchema(d);
   als.run({ db: d }, ensureDefaults);

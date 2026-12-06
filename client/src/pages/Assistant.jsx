@@ -33,8 +33,12 @@ export const TITLE = () => ({
   accountant_pack: t('Download the accountant package for the year'),
   tax_forms: t('Send W-2 and 1099 forms (by January 31)'),
   send_accountant: t('Send the package to your accountant'),
+  new_hire: t('Report new hires to Utah (within 20 days)'),
+  time_off: t('Answer the time off requests'),
+  ut_withholding: t('File and pay Utah withholding'),
+  ut_ui: t('File the Utah unemployment report (DWS)'),
 });
-const MONEY_DETAIL = ['payroll_taxes', 'sales_tax', 'estimated_tax'];
+const MONEY_DETAIL = ['payroll_taxes', 'sales_tax', 'estimated_tax', 'ut_withholding', 'ut_ui'];
 const KIND_HINT = () => ({ run: t('Check to do it now'), confirm: t('Check to see what will change, then confirm'), link: t('Opens the screen'), tick: t('Check when you have done it'), download: t('Check to download') });
 
 export function detailText(it) {

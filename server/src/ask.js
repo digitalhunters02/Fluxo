@@ -20,8 +20,9 @@ const TASK = {
   reconcile: 'Reconcile the bank and card statements', pay_runs: 'Run payroll for the period', payroll_taxes: 'Pay payroll taxes', sales_tax: 'File and pay sales tax',
   estimated_tax: 'Pay quarterly estimated taxes', depreciation: 'Post depreciation', summary: 'Month summary', close_month: 'Close the month', accountant_pack: 'Download the accountant package',
   tax_forms: 'Send W-2 and 1099 forms', send_accountant: 'Send the package to your accountant',
+  new_hire: 'Report new hires to Utah (within 20 days)', time_off: 'Answer time off requests', ut_withholding: 'File and pay Utah withholding', ut_ui: 'File the Utah unemployment report (DWS)',
 };
-const MONEY_KEYS = ['payroll_taxes', 'sales_tax', 'estimated_tax'];
+const MONEY_KEYS = ['payroll_taxes', 'sales_tax', 'ut_withholding', 'ut_ui'];
 
 const daysLate = (due) => Math.max(0, Math.round((Date.parse(today()) - Date.parse(due)) / 86400000));
 const canRead = (u, m) => effectivePerms(u).read.includes(m);

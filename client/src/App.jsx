@@ -29,6 +29,7 @@ import Assistant from './pages/Assistant.jsx';
 import CompanySwitcher from './components/CompanySwitcher.jsx';
 import AskFluxo from './components/AskFluxo.jsx';
 import PublicDoc from './pages/PublicDoc.jsx';
+import EmployeePortal from './pages/EmployeePortal.jsx';
 import { AccountantInvitePage } from './pages/Accountants.jsx';
 import { Gate } from './components/plan.jsx';
 import PlanBadge, { usePlanGate } from './PlanBadge.jsx';
@@ -292,6 +293,7 @@ export default function App() {
   if (loc.pathname === '/pricing') return <Pricing />;
   if (loc.pathname === '/welcome') return <Welcome />;
   if (loc.pathname.startsWith('/accountant/')) return <ToastProvider><Routes><Route path="/accountant/:token" element={<AccountantInvitePage />} /></Routes></ToastProvider>;
+  if (loc.pathname.startsWith('/e/')) return <ToastProvider><Routes><Route path="/e/:token" element={<EmployeePortal />} /></Routes></ToastProvider>;
   if (loc.pathname.startsWith('/p/')) return <ToastProvider><Routes><Route path="/p/:token" element={<PublicDoc />} /></Routes></ToastProvider>;
   if (!status) return <Loading />;
   if (status.error) return <div className="p-10 text-center text-rose-600">{t('Could not connect to the server.')}</div>;
