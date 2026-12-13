@@ -5,7 +5,12 @@ import App from './App.jsx';
 import './planPreview'; // "ver como plano" do dono: manda X-Preview-Plan nos pedidos ao servidor (o servidor só obedece ao dono)
 import './index.css';
 
-ReactDOM.createRoot(document.getElementById('root')).render(
+import { forceRefresh } from './api.js';
+
+// Endereço com ?atualizar=1 (ou ?refresh=1): limpa a versão guardada no aparelho e o login antigo, e abre a versão nova.
+const q = new URLSearchParams(window.location.search);
+if (q.has('atualizar') || q.has('refresh') || q.has('actualizar')) forceRefresh();
+else ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode><BrowserRouter><App /></BrowserRouter></React.StrictMode>,
 );
 

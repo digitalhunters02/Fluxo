@@ -15,17 +15,17 @@ import * as mailer from './mailer.js';
 const bad = (m) => new HttpError(400, m);
 const isAdmin = (req) => req.user?.role === 'owner';
 /** Só o administrador (dono) vê/muda dados bancários e gera arquivos com número de conta ou SSN/TIN completos. */
-const requireAdmin = (req, _res, next) => next(isAdmin(req) ? undefined : new HttpError(403, 'Only the account owner can do this'));
-const requireReview = (req) => { if (req.body?.reviewed !== true) throw new HttpError(400, 'Confirm that you reviewed the amounts before generating the file', { code: 'review_required' }); };
+export const requireAdmin = (req, _res, next) => next(isAdmin(req) ? undefined : new HttpError(403, 'Only the account owner can do this'));
+export const requireReview = (req) => { if (req.body?.reviewed !== true) throw new HttpError(400, 'Confirm that you reviewed the amounts before generating the file', { code: 'review_required' }); };
 const yearOf = (req) => { const y = Number(req.query.year || req.body?.year) || new Date().getFullYear(); if (y < 2000 || y > 2100) throw bad('Invalid year'); return y; };
 
 export const FILE_KINDS = ['nacha', 'form941', 'form940', 'w2', 'efw2', 'nec1099_pdf', 'iris_csv'];
-function logFile(req, kind, ref, fileName, content, totals) {
+export function logFile(req, kind, ref, fileName, content, totals) {
   const sha = crypto.createHash('sha256').update(content).digest('hex');
   insert('INSERT INTO payroll_file_log(user_id,user_name,kind,ref,file_name,totals,sha256) VALUES(?,?,?,?,?,?,?)', req.user?.id ?? null, req.user?.name || '', kind, String(ref), fileName, JSON.stringify(totals || {}), sha);
   run('INSERT INTO audit_log(user_id,user_name,action,entity,entity_id,detail) VALUES(?,?,?,?,?,?)', req.user?.id ?? null, req.user?.name ?? 'sistema', 'generate', 'payroll_file', null, `${kind} ${ref} ${fileName}`.slice(0, 300));
 }
-function sendFile(res, name, type, content) {
+export function sendFile(res, name, type, content) {
   res.setHeader('Content-Type', type);
   res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
   res.setHeader('Cache-Control', 'no-store');

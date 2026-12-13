@@ -135,6 +135,20 @@ function revertStock(source_type, source_id) {
   run('DELETE FROM stock_moves WHERE source_type=? AND source_id=?', source_type, source_id);
 }
 
+const INTERCOMPANY = {
+  income: { en: 'Intercompany Revenue', pt: 'Receita Intercompany (grupo)', es: 'Ingresos Intercompany (grupo)' },
+  expense: { en: 'Intercompany Services', pt: 'Serviços Intercompany (grupo)', es: 'Servicios Intercompany (grupo)' },
+};
+/** Conta de receita ou despesa entre empresas do mesmo grupo (criada na primeira vez). O nome tem "Intercompany" para o consolidado tirar da soma. */
+export function intercompanyAccount(type) {
+  const a = get("SELECT id FROM accounts WHERE type=? AND subtype='intercompany' ORDER BY code LIMIT 1", type);
+  if (a) return a.id;
+  let code = type === 'income' ? 4950 : 6950;
+  while (get('SELECT 1 FROM accounts WHERE code=?', String(code))) code++;
+  const names = INTERCOMPANY[type];
+  return insert("INSERT INTO accounts(code,name,type,subtype,is_system) VALUES(?,?,?,'intercompany',0)", String(code), names[getSetting('lang', 'en')] || names.en, type);
+}
+
 function postDoc(doc, user_id) {
   if (isQuote(doc.type)) return;
   const group = new Map();
@@ -150,9 +164,11 @@ function postDoc(doc, user_id) {
   if (doc.type === 'invoice') {
     add(sysAccount('ar').id, doc.total, 0, doc.contact_id);
     const cogsAcc = sysAccount('cogs').id, invAcc = sysAccount('inventory').id;
+    // fatura para outra empresa do mesmo grupo: a receita vai para a conta "Intercompany" (o consolidado do grupo tira da soma)
+    const groupIncome = get('SELECT group_slug FROM contacts WHERE id=?', doc.contact_id)?.group_slug ? intercompanyAccount('income') : null;
     for (const l of doc.lines) {
       const item = l.item_id ? get('SELECT * FROM items WHERE id=?', l.item_id) : null;
-      const acc = l.account_id || item?.income_account_id || (item?.kind === 'product' ? salesAcc() : svcAcc()) || salesAcc();
+      const acc = l.account_id || groupIncome || item?.income_account_id || (item?.kind === 'product' ? salesAcc() : svcAcc()) || salesAcc();
       add(acc, 0, l.amount, null, l.class_id);
       if (item?.track_inventory) {
         const cogs = Math.round(l.qty * item.cost);

@@ -14,9 +14,30 @@ function periodRows(from, to) {
     FROM accounts a LEFT JOIN s ON s.account_id=a.id WHERE a.type IN ('income','expense') ORDER BY a.code`, from, to).map((r) => ({ ...r, balance: natural(r) }));
 }
 
-export function profitAndLoss(from, to) {
+/** Regime de caixa: a receita conta quando o cliente paga e a despesa quando a conta é paga.
+ * - Lançamentos que não vêm de documento (despesa paga na hora, banco, folha, manual, depreciação) entram como estão.
+ * - Fatura, conta a pagar e nota de crédito: a parte de receita/despesa entra na proporção do que foi pago (ou devolvido) no período.
+ *   O que foi quitado com nota de crédito (sem dinheiro) não entra de nenhum dos lados, então o resultado não muda. */
+function cashRows(from, to) {
+  const accs = new Map(all("SELECT id, code, name, type, subtype FROM accounts WHERE type IN ('income','expense') ORDER BY code").map((a) => [a.id, { ...a, debit: 0, credit: 0 }]));
+  const add = (id, d, c) => { const a = accs.get(id); if (a) { a.debit += d; a.credit += c; } };
+  for (const l of all(`SELECT jl.account_id, SUM(jl.debit) AS d, SUM(jl.credit) AS c FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id JOIN accounts a ON a.id=jl.account_id
+    WHERE a.type IN ('income','expense') AND je.source_type<>'doc' AND je.date>=? AND je.date<=? GROUP BY jl.account_id`, from, to)) add(l.account_id, l.d, l.c);
+  const spread = (docId, total, amount) => {
+    if (!(total > 0) || !amount) return;
+    for (const l of all(`SELECT jl.account_id, jl.debit, jl.credit FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id JOIN accounts a ON a.id=jl.account_id
+      WHERE je.source_type='doc' AND je.source_id=? AND a.type IN ('income','expense')`, docId)) add(l.account_id, Math.round((l.debit * amount) / total), Math.round((l.credit * amount) / total));
+  };
+  for (const p of all('SELECT p.doc_id, p.amount, d.total FROM payments p JOIN docs d ON d.id=p.doc_id WHERE p.date>=? AND p.date<=?', from, to)) spread(p.doc_id, p.total, p.amount);
+  for (const r of all('SELECT ca.credit_id AS doc_id, ca.amount, d.total FROM credit_applications ca JOIN docs d ON d.id=ca.credit_id WHERE ca.invoice_id IS NULL AND ca.date>=? AND ca.date<=?', from, to)) spread(r.doc_id, r.total, r.amount);
+  return [...accs.values()].map((r) => ({ ...r, balance: natural(r) }));
+}
+
+/** Demonstração de resultado. basis = 'accrual' (competência: pela data da fatura e da conta) ou 'cash' (caixa: pela data do pagamento). */
+export function profitAndLoss(from, to, basis = 'accrual') {
+  const cash = basis === 'cash';
   const build = (f, t) => {
-    const rows = periodRows(f, t).filter((r) => r.balance !== 0 || r.debit || r.credit);
+    const rows = (cash ? cashRows(f, t) : periodRows(f, t)).filter((r) => r.balance !== 0 || r.debit || r.credit);
     const income = rows.filter((r) => r.type === 'income');
     const cogs = rows.filter((r) => r.type === 'expense' && r.subtype === 'cogs');
     const opex = rows.filter((r) => r.type === 'expense' && r.subtype !== 'cogs');
@@ -27,7 +48,7 @@ export function profitAndLoss(from, to) {
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
   const prevTo = addDays(from, -1), prevFrom = addDays(prevTo, -(days - 1));
   const cur = build(from, to), prev = build(prevFrom, prevTo);
-  return { from, to, prevFrom, prevTo, ...cur, previous: { totalIncome: prev.totalIncome, totalCogs: prev.totalCogs, grossProfit: prev.grossProfit, totalOpex: prev.totalOpex, netIncome: prev.netIncome } };
+  return { from, to, basis: cash ? 'cash' : 'accrual', prevFrom, prevTo, ...cur, previous: { totalIncome: prev.totalIncome, totalCogs: prev.totalCogs, grossProfit: prev.grossProfit, totalOpex: prev.totalOpex, netIncome: prev.netIncome } };
 }
 
 export function balanceSheet(asof) {

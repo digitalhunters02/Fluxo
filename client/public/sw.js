@@ -1,5 +1,5 @@
 // Bump CACHE_NAME on every release that must drop old cached assets on installed copies.
-const CACHE_NAME = "fluxo-shell-v1";
+const CACHE_NAME = "fluxo-shell-v2";
 const PRECACHE = ["/offline.html", "/offline.js", "/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {

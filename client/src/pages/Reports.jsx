@@ -1,10 +1,10 @@
 import { t } from '../i18n.jsx';
 import { useMemo, useState } from 'react';
 import { NavLink, useNavigate, useParams } from 'react-router-dom';
-import { api, qs } from '../api.js';
+import { api, qs, downloadFile } from '../api.js';
 import { addDays, date, money, number, today } from '../format.js';
 import { download } from '../csv.js';
-import { Button, Card, ErrorBox, Field, Input, Loading, PageHeader, Select, Table, useLoad } from '../components/ui.jsx';
+import { Button, Card, ErrorBox, Field, Input, Loading, PageHeader, Select, Table, useAction, useLoad } from '../components/ui.jsx';
 import { useAuth } from '../App.jsx';
 import { UpgradeNotice } from '../components/plan.jsx';
 import PlanBadge, { usePlan } from '../PlanBadge.jsx';
@@ -90,7 +90,7 @@ function ByClass({ d }) {
 }
 
 const REPORTS = {
-  pnl: { title: t('Profit & loss statement'), range: true, url: '/reports/pnl', View: Pnl, csv: pnlCsv },
+  pnl: { title: t('Profit & loss statement'), range: true, basis: true, url: '/reports/pnl', View: Pnl, csv: pnlCsv },
   'balance-sheet': { title: t('Balance sheet'), asof: true, url: '/reports/balance-sheet', View: Balance, csv: (d) => [[t('Account'), t('Balance')], ...d.assets.map((r) => [r.name, r.balance / 100]), [t('Total assets'), d.totalAssets / 100], ...d.liabilities.map((r) => [r.name, r.balance / 100]), [t('Total liabilities'), d.totalLiabilities / 100], ...d.equity.map((r) => [r.name, r.balance / 100]), [t('Current-year earnings'), d.currentEarnings / 100], [t('Total equity§csv'), d.totalEquity / 100]] },
   'cash-flow': { title: t('Cash flow'), range: true, url: '/reports/cash-flow', View: CashFlow, csv: (d) => [[t('Section'), t('Item'), t('Amount')], ...['operating', 'investing', 'financing'].flatMap((s) => d[s].items.map((i) => [s, i.name, i.amount / 100])), ['', t('Net change'), d.netChange / 100]] },
   'ar-aging': { title: t('Accounts receivable aging'), asof: true, url: '/reports/ar-aging', View: Aging, csv: (d) => [[t('Customer'), t('Not yet due'), '1-30', '31-60', '61-90', '+90', t('Total')], ...d.rows.map((c) => [c.contact_name, c.current / 100, c.d1_30 / 100, c.d31_60 / 100, c.d61_90 / 100, c.d90p / 100, c.total / 100])] },
@@ -125,7 +125,7 @@ const REPORTS = {
       <Table head={[t('Week starting'), { label: t('Money in'), right: true }, { label: t('Money out'), right: true }, { label: t('Net'), right: true }, { label: t('Balance at end'), right: true }]}>
         {d.rows.map((r) => <tr key={r.from}><td className="td">{date(r.from)}</td><td className="td num text-right">{money(r.inflowTotal)}</td><td className="td num text-right">{money(r.outflowTotal)}</td><td className="td num text-right">{money(r.net)}</td><td className={`td num text-right font-medium ${r.ending < 0 ? 'text-rose-600' : ''}`}>{money(r.ending)}</td></tr>)}
       </Table></>) },
-  'group-pnl': { title: t('Group income statement'), range: true, url: '/group/reports/pnl', csv: (d) => [[t('Account'), t('Amount')], ...d.income.map((r) => [r.name, r.total / 100]), [t('Total income§csv'), d.totalIncome / 100], ...d.opex.map((r) => [r.name, r.total / 100]), [t('Net income'), d.netIncome / 100]],
+  'group-pnl': { title: t('Group income statement'), range: true, basis: true, url: '/group/reports/pnl', csv: (d) => [[t('Account'), t('Amount')], ...d.income.map((r) => [r.name, r.total / 100]), [t('Total income§csv'), d.totalIncome / 100], ...d.opex.map((r) => [r.name, r.total / 100]), [t('Net income'), d.netIncome / 100]],
     View: ({ d }) => (<>
       <Table head={['', { label: `${date(d.from)} – ${date(d.to)}`, right: true }]}>
         <tr><td className="td font-semibold" colSpan={2}>{t('Income')}</td></tr>{d.income.map((r) => <tr key={r.name}><td className="td pl-8">{r.name}</td><td className="td num text-right">{money(r.total)}</td></tr>)}
@@ -161,15 +161,19 @@ export default function Reports() {
   const groups = GROUPS.map(([g, keys]) => [g, keys.filter((k) => !k.startsWith('group-') || user.tenant)]).filter(([, keys]) => keys.length); // consolidação só no modo hospedado
   const [[from, to], setRange] = useState(PRESETS.year[1]());
   const [asof, setAsof] = useState(today());
+  const [basis, setBasis] = useState('accrual'); // competência (pela data da fatura) ou caixa (pela data do pagamento)
+  const [runPack, packing] = useAction();
   const locked = cfg && FEATURE_OF[report] && !has(FEATURE_OF[report]);
-  const { data, loading, error, reload } = useLoad(() => (cfg && !locked ? api.get(cfg.url + qs(cfg.range ? { from, to } : cfg.asof ? { asof } : {})) : null), [report, from, to, asof, locked]);
+  const { data, loading, error, reload } = useLoad(() => (cfg && !locked ? api.get(cfg.url + qs(cfg.range ? { from, to, basis: cfg.basis && basis === 'cash' ? 'cash' : undefined } : cfg.asof ? { asof } : {})) : null), [report, from, to, asof, locked, basis]);
   const View = cfg?.View;
   const title = useMemo(() => cfg?.title, [cfg]);
   if (!cfg) return <ErrorBox error={t('Report not found')} />;
   return (
     <>
       <PageHeader title={t('Reports')}>
-        <Button variant="ghost" disabled={!data || locked} onClick={() => download(`${report}.csv`, cfg.csv(data))}>{t('Export CSV')}</Button><Button variant="ghost" onClick={() => window.print()}>{t('Print / PDF')}</Button>
+        <Button variant="ghost" disabled={!data || locked} onClick={() => download(`${report}${cfg.basis && basis === 'cash' ? '-cash' : ''}.csv`, cfg.csv(data))}>{t('Export CSV')}</Button>
+        {has('reports_full') && <Button variant="ghost" disabled={packing} data-testid="accountant-pack" title={t('One ZIP with the trial balance, balance sheet, profit and loss (accrual and cash), general ledger and files to import in QuickBooks or Xero')}
+          onClick={() => runPack(() => downloadFile(`/accountant/pack.zip${qs({ from, to })}`, 'accountant-package.zip'), t('Accountant package downloaded'))}>{packing ? t('Preparing…') : t('Accountant package (ZIP)')}</Button>}<Button variant="ghost" onClick={() => window.print()}>{t('Print / PDF')}</Button>
       </PageHeader>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
         <Select className="field no-print lg:hidden" aria-label={t('Report')} value={report} onChange={(e) => (lockedReport(e.target.value) && plan.enabled ? plan.openGate(FEATURE_OF[e.target.value]) : nav(`/reports/${e.target.value}`))}>{groups.map(([g, keys]) => <optgroup key={g} label={g}>{keys.map((k) => <option key={k} value={k}>{REPORTS[k].title}{lockedReport(k) && plan.gates[FEATURE_OF[k]] ? ` · ${plan.planName(plan.gates[FEATURE_OF[k]].minPlan)}` : ''}</option>)}</optgroup>)}</Select>
@@ -178,7 +182,8 @@ export default function Reports() {
         <Card title={title} pad={false}>
           {(cfg.range || cfg.asof) && <div className="no-print flex flex-wrap items-end gap-3 border-b border-slate-100 p-3">
             {cfg.range ? <><Field label={t('Period')}><Select value="" onChange={(e) => e.target.value && setRange(PRESETS[e.target.value][1]())}><option value="">{t('Shortcuts…')}</option>{Object.entries(PRESETS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
-              <Field label={t('From')}><Input type="date" value={from} onChange={(e) => setRange([e.target.value, to])} /></Field><Field label={t('To')}><Input type="date" value={to} onChange={(e) => setRange([from, e.target.value])} /></Field></>
+              <Field label={t('From')}><Input type="date" value={from} onChange={(e) => setRange([e.target.value, to])} /></Field><Field label={t('To')}><Input type="date" value={to} onChange={(e) => setRange([from, e.target.value])} /></Field>
+              {cfg.basis && <Field label={t('Basis')}><Select data-testid="pnl-basis" value={basis} onChange={(e) => setBasis(e.target.value)}><option value="accrual">{t('Accrual (by invoice and bill date)')}</option><option value="cash">{t('Cash (by payment date)')}</option></Select></Field>}</>
               : <Field label={t('As of')}><Input type="date" value={asof} onChange={(e) => setAsof(e.target.value)} /></Field>}
           </div>}
           {report === 'pnl' && !locked && <AiExplain from={from} to={to} />}

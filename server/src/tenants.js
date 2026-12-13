@@ -22,6 +22,8 @@ const ctl = () => {
     CREATE TABLE IF NOT EXISTS tenants (slug TEXT PRIMARY KEY, name TEXT NOT NULL, owner_email TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS identities (email TEXT PRIMARY KEY, slug TEXT NOT NULL REFERENCES tenants(slug));
     CREATE TABLE IF NOT EXISTS links (kind TEXT NOT NULL, key TEXT NOT NULL, slug TEXT NOT NULL REFERENCES tenants(slug), PRIMARY KEY (kind, key));
+    CREATE TABLE IF NOT EXISTS person_logins (pid TEXT NOT NULL, slug TEXT NOT NULL REFERENCES tenants(slug), user_id INTEGER NOT NULL, email TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (slug, user_id));
+    CREATE INDEX IF NOT EXISTS idx_person_logins_pid ON person_logins(pid);
     CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_slug TEXT NOT NULL REFERENCES tenants(slug), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS group_members (group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE, slug TEXT NOT NULL UNIQUE REFERENCES tenants(slug), joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (group_id, slug));
     CREATE TABLE IF NOT EXISTS cleanup_warnings (slug TEXT PRIMARY KEY, warned_at TEXT NOT NULL, delete_after TEXT NOT NULL, last_activity TEXT NOT NULL DEFAULT '', to_email TEXT NOT NULL DEFAULT '');
@@ -176,3 +178,39 @@ export const setMeta = (key, value) => qr('INSERT INTO meta(key,value) VALUES(?,
 /** Cópia consistente do banco de controle (índice de empresas, e-mails de login, vínculos). */
 export const snapshotControl = (file) => { ctl().exec(`VACUUM INTO '${String(file).replace(/'/g, "''")}'`); };
 export const tenantCount = () => q('SELECT COUNT(*) n FROM tenants').n;
+
+/* ------------------------ trocar de empresa (um login) ------------------------ */
+// A mesma pessoa pode ter login em várias empresas (cada empresa tem o seu banco e os seus usuários). Quando ela prova que é
+// dona dos dois logins (entrando com e-mail e senha da outra empresa, ou criando a empresa nova de dentro da atual),
+// os logins viram "da mesma pessoa" (mesmo pid) e ela troca de empresa sem sair. Nada de dados passa de uma empresa à outra.
+const ownerCache = new Map();
+export const personOf = (slug, userId) => q('SELECT pid FROM person_logins WHERE slug=? AND user_id=?', slug, userId)?.pid || null;
+export function linkLogins(a, b) { // a e b = { slug, user_id, email, verified }
+  const pa = personOf(a.slug, a.user_id), pb = personOf(b.slug, b.user_id);
+  const pid = pa || pb || crypto.randomBytes(12).toString('hex');
+  if (pa && pb && pa !== pb) qr('UPDATE person_logins SET pid=? WHERE pid=?', pid, pb); // junta as duas listas
+  for (const x of [a, b]) qr('INSERT INTO person_logins(pid,slug,user_id,email,verified) VALUES(?,?,?,?,?) ON CONFLICT(slug,user_id) DO UPDATE SET pid=excluded.pid, email=excluded.email, verified=excluded.verified',
+    pid, x.slug, x.user_id, String(x.email || '').toLowerCase(), x.verified ? 1 : 0);
+  ownerCache.clear();
+  return pid;
+}
+/** Empresas da mesma pessoa (inclui a atual). */
+export const personCompanies = (slug, userId) => {
+  const pid = personOf(slug, userId);
+  if (!pid) return [];
+  return qa('SELECT p.slug, p.user_id, t.name, t.status FROM person_logins p JOIN tenants t ON t.slug=p.slug WHERE p.pid=? ORDER BY t.name', pid);
+};
+export const loginInPerson = (pid, slug) => q('SELECT user_id FROM person_logins WHERE pid=? AND slug=?', pid, slug) || null;
+export function unlinkLogin(slug, userId) { qr('DELETE FROM person_logins WHERE slug=? AND user_id=?', slug, userId); ownerCache.clear(); }
+/** Esta empresa pertence (por login ligado) a alguém cujo e-mail confirmado está em `ownerEmails`? Guardado por 60 s. */
+// Só vale quando o login ligado é o DONO desta empresa (ownerUserId): ser funcionário ou contador de outra empresa não dá o plano do dono a ela.
+export function companyOfOwner(slug, ownerUserId, ownerEmails) {
+  if (!slug || !ownerUserId || !ownerEmails.size) return false;
+  const key = `${slug}:${ownerUserId}`;
+  const hit = ownerCache.get(key);
+  if (hit && hit.at > Date.now() - 60000) return hit.v;
+  const rows = qa("SELECT p2.email, p2.verified FROM person_logins p1 JOIN person_logins p2 ON p2.pid=p1.pid WHERE p1.slug=? AND p1.user_id=?", slug, ownerUserId);
+  const v = rows.some((r) => r.verified && ownerEmails.has(r.email));
+  ownerCache.set(key, { v, at: Date.now() });
+  return v;
+}

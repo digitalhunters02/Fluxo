@@ -1,8 +1,23 @@
 import { t, tr } from './i18n.jsx';
 const KEY = 'fluxo_token';
 export const API_URL = '/api'; // endereço do servidor (usado também pelo selo de plano para o 'ver como plano')
-export const getToken = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
-export const setToken = (t) => { try { t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY); } catch { /* ignore */ } };
+// "Manter conectado neste aparelho": marcado = localStorage (fica depois de fechar o app); desmarcado = sessionStorage (sai ao fechar).
+export const getToken = () => { try { return localStorage.getItem(KEY) || sessionStorage.getItem(KEY); } catch { return null; } };
+export const setToken = (t, remember) => {
+  try {
+    if (!t) { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); return; }
+    const keep = remember ?? !(sessionStorage.getItem(KEY) && !localStorage.getItem(KEY)); // sem escolha: fica onde já estava
+    (keep ? localStorage : sessionStorage).setItem(KEY, t);
+    (keep ? sessionStorage : localStorage).removeItem(KEY);
+  } catch { /* ignore */ }
+};
+/** Atualiza o app à força: tira o service worker e os arquivos guardados, sai da conta e recarrega do servidor. */
+export async function forceRefresh() {
+  try { const regs = await navigator.serviceWorker?.getRegistrations?.(); await Promise.all((regs || []).map((r) => r.unregister())); } catch { /* ignore */ }
+  try { const keys = await caches.keys(); await Promise.all(keys.map((k) => caches.delete(k))); } catch { /* ignore */ }
+  setToken(null);
+  window.location.replace(`/?v=${Date.now()}`);
+}
 let onUnauthorized = () => {};
 let askReauth = null; // janela "confirme a senha": devolve uma promessa de true/false
 export const setReauthHandler = (fn) => { askReauth = fn; };

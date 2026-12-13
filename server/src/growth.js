@@ -3,6 +3,7 @@
 // As rotas são registradas em duas etapas: as públicas (sem sessão) antes de api.use(requireAuth), as demais depois.
 import { all, get, run, getSetting, setSetting } from './db.js';
 import * as tenants from './tenants.js';
+import * as gbill from './groupBilling.js';
 import * as acc from './accounting.js';
 import * as rep from './reports.js';
 import * as billing from './billing.js';
@@ -130,13 +131,13 @@ export function registerGrowth(api, h) {
 
   /* ------------------------------ grupo de empresas (modo multiempresa) ------------------------------ */
   const needMulti = (_req, _res, next) => (multi() ? next() : next(new HttpError(404, 'Company groups are only available on the hosted version')));
-  api.get('/group', needMulti, can('settings'), wrap((_req, res) => ok(res, groups.info())));
+  api.get('/group', needMulti, can('settings'), wrap((_req, res) => { gbill.ensureContacts(); ok(res, groups.info()); }));
   api.post('/group', needMulti, can('users', true), requireFeature('multi_company'), wrap((req, res) => { const r = groups.create(need(req.body?.name, 'Name the group')); audit(req, 'create', 'group'); ok(res, r); }));
   api.post('/group/invite', needMulti, can('users', true), wrap((_req, res) => ok(res, groups.invite())));
-  api.post('/group/join', needMulti, can('users', true), wrap((req, res) => { const r = groups.join(req.body?.code); audit(req, 'join', 'group'); ok(res, r); }));
+  api.post('/group/join', needMulti, can('users', true), wrap((req, res) => { const r = groups.join(req.body?.code); gbill.ensureContacts(); audit(req, 'join', 'group'); ok(res, r); }));
   api.post('/group/leave', needMulti, can('users', true), wrap((req, res) => { const r = groups.leave(); audit(req, 'leave', 'group'); ok(res, r); }));
   const range = (req) => { const t = today(); const from = req.query.from || `${t.slice(0, 4)}-01-01`, to = req.query.to || t; if (!isDate(from) || !isDate(to) || from > to) throw bad('Invalid period'); return [from, to]; };
-  api.get('/group/reports/pnl', needMulti, can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, groups.consolidatedPnl(f, t)); }));
+  api.get('/group/reports/pnl', needMulti, can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, groups.consolidatedPnl(f, t, req.query.basis === 'cash' ? 'cash' : 'accrual')); }));
   api.get('/group/reports/balance-sheet', needMulti, can('reports'), wrap((req, res) => ok(res, groups.consolidatedBalanceSheet(req.query.asof || today()))));
 
   /* ------------------------------ login único (configuração) ------------------------------ */

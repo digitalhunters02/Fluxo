@@ -1,4 +1,5 @@
 import { t } from '../i18n.jsx';
+import { AssistantChecklist } from './Assistant.jsx';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
@@ -118,6 +119,7 @@ export default function Docs({ type }) {
         {type === 'invoice' && can('sales', true) && <Button variant="ghost" data-testid="quick-charge" onClick={() => setQuick(true)}>{t('Quick charge')}</Button>}
         {can(mod, true) && <Button onClick={() => nav(`/document/${type}/new`)}>+ {newLabel}</Button>}
       </PageHeader>
+      {['invoice', 'bill'].includes(type) && <AssistantChecklist area={type === 'invoice' ? 'sales' : 'purchases'} compact />}
       {type === 'invoice' && planInfo.limits.invoices_per_month != null && (
         <p className="mb-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-700">{t('Free plan: {0} of {1} invoices used this month.', [planInfo.limits.invoices_used, planInfo.limits.invoices_per_month])} <Link to="/settings/plan" className="font-semibold underline">{t('See plans')}</Link></p>
       )}

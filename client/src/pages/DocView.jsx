@@ -87,6 +87,27 @@ function EmailHistory({ docId, refreshKey }) {
   );
 }
 
+/** Fatura para outra empresa do mesmo grupo (ou conta a pagar que veio de uma): mostra o espelho na outra empresa e se ela já pagou. */
+function GroupNotice({ d, w, onSync }) {
+  const [run, busy] = useAction();
+  const g = d.group;
+  if (!g) return null;
+  const warn = g.error || g.missing;
+  return (
+    <div data-testid="group-notice" className={`no-print mx-auto mb-4 max-w-4xl rounded-xl border px-4 py-3 text-sm ${warn ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-brand-100 bg-brand-50 text-slate-700'}`}>
+      {g.kind === 'bill' ? <>
+        <p className="font-medium">{g.number ? t('Group company: this invoice became bill {0} in {1}.', [g.number, g.company]) : t('Group company: {0}.', [g.company])}</p>
+        {g.number && g.status !== 'void' && (g.paid > 0
+          ? <p className="mt-1">{g.paid >= g.total ? t('{0} paid this bill in full on {1}.', [g.company, date(g.paidDate)]) : t('{0} paid {1} of {2} on {3}.', [g.company, money(g.paid), money(g.total), date(g.paidDate)])} {d.balance > 0 && t('Record the payment here when the money arrives in your bank.')}</p>
+          : <p className="mt-1 text-slate-600">{t('{0} has not paid it yet.', [g.company])}</p>)}
+      </> : <p className="font-medium">{g.number ? t('This bill came from invoice {0} of {1} (group company). Changes are made there.', [g.number, g.company]) : t('Group company: {0}.', [g.company])}</p>}
+      {g.missing && <p className="mt-1">{t('The document in the other company was deleted.')}</p>}
+      {g.error && <p className="mt-1">{t(g.error)}</p>}
+      {g.kind === 'bill' && w && warn && <Button variant="ghost" className="mt-2" disabled={busy} onClick={() => run(async () => { await api.post(`/doc/${d.id}/group-sync`); onSync(); }, t('Done'))}>{t('Try again')}</Button>}
+    </div>
+  );
+}
+
 function RefundModal({ credit, onClose, onDone }) {
   const [act, busy] = useAction();
   const { data: accounts } = useLoad(() => api.get('/banking/accounts'));
@@ -172,6 +193,7 @@ export default function DocView() {
         {w && d.type === 'po' && ['draft', 'sent', 'accepted'].includes(d.status) && <Button disabled={busy} onClick={() => run(async () => { const b = await api.post(`/doc/${id}/convert-po`); nav(`/document/${b.id}`); }, t('Converted to bill (draft)'))}>{t('Convert to bill')}</Button>}
         {w && d.type === 'estimate' && ['draft', 'sent', 'accepted'].includes(d.status) && <Button disabled={busy} onClick={() => run(async () => { const inv = await api.post(`/doc/${id}/convert`); nav(`/document/${inv.id}`); }, t('Converted to invoice (draft)'))}>{t('Convert to invoice')}</Button>}
       </PageHeader>
+      <GroupNotice d={d} w={w} onSync={reload} />
       <Card className="mx-auto max-w-4xl">
         <div className="flex flex-wrap justify-between gap-6 border-b border-slate-100 pb-5">
           <div>{settings.company_logo && <img src={settings.company_logo} alt="" className="mb-2 max-h-14" />}<div className="text-lg font-semibold">{settings.company_name}</div>{settings.company_tax_id && <div className="text-sm text-slate-500">{settings.company_tax_id}</div>}</div>

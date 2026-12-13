@@ -160,3 +160,30 @@ export async function explainPeriod(from, to, { lang: l } = {}) {
   const ok = text && money.every((m) => allowed.has(m)) && pcts.every((p) => allowedPct.has(p));
   return ok ? { text, source: 'ai', facts: f } : { text: explainTemplate(f, lg), source: 'template', facts: f };
 }
+
+/* ------------------------------ 4. perguntar ------------------------------ */
+/** Responde uma pergunta do dono só com os fatos dados (números já calculados pelo servidor). Valor em dinheiro que não esteja
+ * nos fatos derruba a resposta da IA e volta a resposta pronta do servidor. `links` = caminhos que a resposta pode citar. */
+export async function answerQuestion(question, facts, { lang: l, links = [], fallback = '' } = {}) {
+  const lg = lang(l);
+  const q = String(question || '').trim().slice(0, 500);
+  if (!q) throw bad('Type your question');
+  reserve();
+  const allowedLinks = new Set(links.map((x) => x.id));
+  const allowedMoney = new Set();
+  for (const m of JSON.stringify(facts).match(/-?\$[\d,]+\.\d{2}/g) || []) { const v = m.replace(/^-/, ''); allowedMoney.add(v); if (v.endsWith('.00')) allowedMoney.add(v.slice(0, -3)); }
+  const tool = { name: 'answer', description: 'Answer the owner.', input_schema: { type: 'object', properties: {
+    answer: { type: 'string', description: 'Short answer in plain words (max 6 sentences).' },
+    links: { type: 'array', items: { type: 'string' }, description: 'Up to 3 link ids from the allowed list that help the owner check or act.' },
+  }, required: ['answer'] } };
+  const { input, usage } = await callTool({
+    system: `You are the assistant inside Fluxo, the accounting app of a small business owner. Answer in plain ${LANG[lg]}, short and direct, like a helpful bookkeeper. Use ONLY the facts given (they are already calculated). Copy money amounts exactly as written in the facts (with the cents). When there are several companies, say which company each item belongs to. If the facts do not have the answer, say so and say which screen would have it. Never promise to send, pay or change anything: you can only read. ${UNTRUSTED}`,
+    tool, content: [{ type: 'text', text: `Allowed links (JSON): ${JSON.stringify(links)}\n\nFacts (JSON):\n${JSON.stringify(facts)}\n\nQuestion: ${q}` }], maxTokens: 900,
+  });
+  record('ask', usage);
+  const text = String(input.answer || '').trim().slice(0, 1500);
+  const ok = text && moneyTokens(text).every((m) => allowedMoney.has(m.replace(/[\s-]/g, '')));
+  const picked = [...new Set((Array.isArray(input.links) ? input.links : []).filter((p) => allowedLinks.has(p)))].slice(0, 3);
+  if (!ok) return { text: fallback, links: [], source: 'template' };
+  return { text, links: picked, source: 'ai' };
+}

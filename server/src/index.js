@@ -32,6 +32,13 @@ import { createV1Router } from './integrations.js';
 import * as agency from './agencyTemplate.js';
 import { assertFeature, requireFeature, hasFeature, featureMap, currentPlan, hasAddon, setPlan, limitFor, nextPlanWithMore, realPlan, publicGates, publicCatalog, publicAddons, FEATURES, PLAN_ORDER, PLAN_PRICES, PAYROLL_ADDON_PRICE, ENTERPRISE_FROM, ENTERPRISE_INCLUDED_COMPANIES, ENTERPRISE_EXTRA_COMPANY } from './plans.js';
 import { registerAccountants, registerAccountantsPublic } from './accountants.js';
+import * as accPack from './accountantPack.js';
+import * as gbill from './groupBilling.js';
+import * as assistant from './assistant.js';
+import * as askMod from './ask.js';
+import * as portal from './employeePortal.js';
+import * as utah from './payrollUtah.js';
+import { requireAdmin as payrollAdmin, requireReview, logFile, sendFile } from './payrollPlanB.js';
 import { cleanPerms, authenticate, requireAuth, can, audit, MODULES, effectivePerms, hashPassword, verifyPassword, createSession, endSession, publicUser, ROLES, rateLimitLogin, clearAttempts, listUsers } from './auth.js';
 import * as twofa from './twofa.js';
 import { applyPreview, blockInPreview, isPlatformOwner } from './owner.js';
@@ -216,6 +223,83 @@ api.post('/login', wrap((req, res) => {
   ok(res, tenants.inTenant(slug, attempt));
 }));
 
+/* --------------------- trocar de empresa (um login para várias) --------------------- */
+// A pessoa liga os logins que são dela (provando com e-mail e senha da outra empresa, ou criando a empresa nova daqui)
+// e depois troca de empresa pelo menu, sem sair. Cada empresa continua com a sua contabilidade, banco e usuários.
+const loginRef = (u) => ({ slug: tenants.currentSlug(), user_id: u.id, email: u.email, verified: !!u.email_verified_at });
+api.get('/me/companies', requireAuth, wrap((req, res) => {
+  if (!multi()) return ok(res, { enabled: false, companies: [] });
+  const slug = tenants.currentSlug();
+  const list = tenants.personCompanies(slug, req.user.id);
+  ok(res, { enabled: true, current: slug, companies: list.length ? list.map((c) => ({ slug: c.slug, name: c.name, suspended: c.status === 'suspended' })) : [{ slug, name: tenants.tenantName(slug) }] });
+}));
+api.post('/me/companies/link', requireAuth, blockInPreview, wrap((req, res) => {
+  if (!multi()) throw bad('Available only with several companies');
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  rateLimitLogin(`link|${req.user.id}|${req.ip}`);
+  const slug = tenants.slugForEmail(email);
+  if (!slug || tenants.isSuspended(slug)) throw new HttpError(401, 'Incorrect email or password');
+  if (slug === tenants.currentSlug()) throw bad('This login is already this company');
+  const me = loginRef(req.user);
+  const other = tenants.inTenant(slug, () => {
+    const u = get('SELECT * FROM users WHERE email=? AND active=1', email);
+    if (!u || !verifyPassword(String(req.body?.password || ''), u.password_hash)) throw new HttpError(401, 'Incorrect email or password');
+    twofa.enforceAtLogin(u, req.body?.code);
+    return { slug, user_id: u.id, email: u.email, verified: !!u.email_verified_at };
+  });
+  clearAttempts(`link|${req.user.id}|${req.ip}`);
+  tenants.linkLogins(me, other);
+  audit(req, 'link', 'company', null, slug);
+  ok(res, { slug, name: tenants.tenantName(slug) });
+}));
+api.post('/me/companies/new', requireAuth, blockInPreview, wrap((req, res) => {
+  if (!multi()) throw bad('Available only with several companies');
+  rateLimitLogin(`signup|${req.ip}`);
+  const name = String(need(req.body?.company_name, 'Enter the company name')).trim().slice(0, 120);
+  const password = String(req.body?.password || '');
+  if (!verifyPassword(password, req.user.password_hash)) throw new HttpError(401, 'Incorrect password');
+  // o login da empresa nova é o seu e-mail com +nome-da-empresa (chega na mesma caixa) e a mesma senha
+  const [local, domain] = String(req.user.email).split('@');
+  const base = local.split('+')[0];
+  let email = `${base}+${tenants.slugify(name)}@${domain}`, i = 2;
+  while (tenants.slugForEmail(email)) email = `${base}+${tenants.slugify(name)}${i++}@${domain}`;
+  const lang = getSetting('lang', 'en'), currency = getSetting('currency', 'USD');
+  const slug = tenants.createTenant({ name, ownerEmail: email });
+  if (!slug) throw new HttpError(409, 'Email already registered');
+  const verified = !!req.user.email_verified_at;
+  let newUserId;
+  try {
+    newUserId = tenants.inTenant(slug, () => { setPlan({ plan: 'free', payroll: false }); setSetting('terms_accepted', `${new Date().toISOString()}|${LEGAL_VERSION}`); return createOwnerUser({ company_name: name, name: req.user.name, email, password, lang, currency, verified }); });
+  } catch (e) { tenants.dropTenant(slug); throw e; }
+  tenants.linkLogins(loginRef(req.user), { slug, user_id: newUserId, email, verified });
+  audit(req, 'create', 'company', null, slug);
+  ok(res, { slug, name, email });
+}));
+api.post('/me/switch', requireAuth, wrap((req, res) => {
+  if (!multi()) throw bad('Available only with several companies');
+  const slug = String(req.body?.slug || '');
+  const pid = tenants.personOf(tenants.currentSlug(), req.user.id);
+  const target = pid && tenants.loginInPerson(pid, slug);
+  if (!target || !tenants.tenantExists(slug)) throw new HttpError(404, 'Company not found');
+  if (tenants.isSuspended(slug)) throw new HttpError(403, 'This account is suspended. Please contact support.');
+  const out = tenants.inTenant(slug, () => {
+    const u = get('SELECT * FROM users WHERE id=? AND active=1', target.user_id);
+    if (!u) throw new HttpError(403, 'Your access to this company was removed');
+    return { token: withSlug(createSession(u.id)), user: publicUser(u) };
+  });
+  audit(req, 'switch', 'company', null, slug);
+  ok(res, out);
+}));
+api.delete('/me/companies/:slug', requireAuth, wrap((req, res) => {
+  const slug = String(req.params.slug);
+  const pid = tenants.personOf(tenants.currentSlug(), req.user.id);
+  const target = pid && tenants.loginInPerson(pid, slug);
+  if (!target) throw new HttpError(404, 'Company not found');
+  tenants.unlinkLogin(slug, target.user_id);
+  audit(req, 'unlink', 'company', null, slug);
+  ok(res, {});
+}));
+
 /* ------------------------------ recuperação de senha ------------------------------ */
 const sha = (x) => crypto.createHash('sha256').update(x).digest('hex');
 /** Pede o link por e-mail. A resposta é sempre a mesma (não revela se o e-mail existe) e o trabalho roda depois dela, para o tempo de resposta também não revelar. */
@@ -279,6 +363,18 @@ api.post('/admin/backups/run', admin.requireAdmin, wrap((_req, res) => { const r
 api.get('/admin/enabled', wrap((_req, res) => ok(res, { enabled: admin.adminEnabled() })));
 
 // visualização pública de documento (link compartilhável)
+/* ------------------------- portal do funcionário (link pessoal, sem senha) ------------------------- */
+const portalEmp = (req) => {
+  const e = hasFeature('payroll') ? portal.employeeByToken(req.params.token) : null;
+  if (!e) throw new HttpError(404, 'This link is not valid anymore. Ask your employer for a new one.');
+  return e;
+};
+api.get('/public/employee/:token', publicTenant, wrap((req, res) => { res.set('Cache-Control', 'no-store'); ok(res, portal.portalData(portalEmp(req))); }));
+api.get('/public/employee/:token/stub/:run', publicTenant, wrap((req, res) => { res.set('Cache-Control', 'no-store'); ok(res, portal.paystub(portalEmp(req), Number(req.params.run))); }));
+api.post('/public/employee/:token/w4', publicTenant, wrap((req, res) => { const e = portalEmp(req); rateLimitLogin(`w4|${e.id}`); ok(res, portal.submitW4(e, req.body)); }));
+api.post('/public/employee/:token/contact', publicTenant, wrap((req, res) => { const e = portalEmp(req); rateLimitLogin(`contact|${e.id}`); portal.updateContact(e, req.body || {}); ok(res, portal.portalData(portal.employeeByToken(req.params.token))); }));
+api.post('/public/employee/:token/time-off', publicTenant, wrap((req, res) => { const e = portalEmp(req); rateLimitLogin(`pto|${e.id}`); portal.requestTimeOff(e, req.body || {}); ok(res, portal.portalData(e)); }));
+api.delete('/public/employee/:token/time-off/:rid', publicTenant, wrap((req, res) => { const e = portalEmp(req); portal.cancelTimeOff(e, Number(req.params.rid)); ok(res, portal.portalData(e)); }));
 api.get('/public/doc/:token', publicTenant, wrap((req, res) => {
   const row = get("SELECT id FROM docs WHERE share_token=? AND type IN ('invoice','estimate','credit')", req.params.token);
   if (!row) throw new HttpError(404, 'Document not found');
@@ -649,10 +745,19 @@ api.get('/doc/:id', wrap((req, res) => {
   const d = acc.loadDoc(id(req));
   if (!d) throw new HttpError(404, 'Document not found');
   gateType(d.type); can(docModule(d.type))(req, res, (e) => { if (e) throw e; });
-  ok(res, d);
+  ok(res, { ...d, group: gbill.info(d) });
 }));
+/** Depois de mexer numa fatura para outra empresa do grupo, acerta a conta a pagar espelho e devolve a fatura atualizada. */
+const groupSynced = (d) => {
+  if (!gbill.enabled() || d?.type !== 'invoice') return d;
+  gbill.syncInvoice(d.id);
+  const n = acc.loadDoc(d.id) || d;
+  return { ...n, group: gbill.info(n) };
+};
+api.post('/doc/:id/group-sync', can('sales', true), wrap((req, res) => { const d = acc.loadDoc(id(req)); if (!d) throw new HttpError(404, 'Document not found'); ok(res, groupSynced(d)); }));
 api.post('/docs/invoice/batch', can('sales', true), requireFeature('batch_invoices'), wrap((req, res) => {
   const ids = acc.batchInvoices(req.body, req.user);
+  for (const i of ids) gbill.syncInvoice(i);
   audit(req, 'create', 'invoice', null, `batch of ${ids.length}`); ok(res, { ids });
 }));
 // Cobrança rápida: o cliente recebe de quem for (serviço, venda ou outro) sem montar uma fatura inteira. Vira uma fatura de uma linha,
@@ -693,21 +798,21 @@ api.post('/docs/:type', (req, res, next) => can(docModule(req.params.type), true
   if (req.params.type === 'invoice') assertInvoiceQuota(1);
   let d = acc.saveDoc({ ...req.body, id: undefined, type: typeParam(req), post: pay ? true : req.body.post }, req.user);
   if (pay) d = acc.addPayment(d.id, { date: pay.date || d.issue_date, amount: d.total, account_id: pay.account_id, method: pay.method || '', ref: pay.ref || '' }, req.user);
-  audit(req, 'create', d.type, d.id, d.number); ok(res, d);
+  audit(req, 'create', d.type, d.id, d.number); ok(res, groupSynced(d));
 }));
 api.put('/doc/:id', wrap((req, res) => {
   const cur = get('SELECT type FROM docs WHERE id=?', id(req));
   if (!cur) throw new HttpError(404, 'Document not found');
   gateType(cur.type); can(docModule(cur.type), true)(req, res, (e) => { if (e) throw e; });
   const d = acc.saveDoc({ ...req.body, id: id(req), type: cur.type }, req.user);
-  audit(req, 'update', d.type, d.id, d.number); ok(res, d);
+  audit(req, 'update', d.type, d.id, d.number); ok(res, groupSynced(d));
 }));
 const docAction = (action) => wrap((req, res) => {
   const cur = get('SELECT type,number FROM docs WHERE id=?', id(req));
   if (!cur) throw new HttpError(404, 'Document not found');
   gateType(cur.type); can(docModule(cur.type), true)(req, res, (e) => { if (e) throw e; });
   const d = acc.setDocStatus(id(req), action, req.user);
-  audit(req, action, cur.type, d.id, cur.number); ok(res, d);
+  audit(req, action, cur.type, d.id, cur.number); ok(res, groupSynced(d));
 });
 for (const a of ['post', 'void', 'accept', 'decline', 'send']) api.post(`/doc/:id/${a}`, docAction(a));
 api.delete('/doc/:id', wrap((req, res) => {
@@ -720,7 +825,7 @@ api.post('/doc/:id/convert-po', can('purchases', true), requireFeature('purchase
 api.post('/doc/:id/apply-credit', can('sales', true), wrap((req, res) => { const d = acc.applyCredit(id(req), req.body); audit(req, 'apply', 'credit', d.id, d.number); ok(res, d); }));
 api.post('/doc/:id/refund', can('sales', true), wrap((req, res) => { const d = acc.refundCredit(id(req), req.body, req.user); audit(req, 'refund', 'credit', d.id, d.number); ok(res, d); }));
 api.delete('/credit-applications/:id', can('sales', true), wrap((req, res) => { const d = acc.removeCreditApplication(id(req)); audit(req, 'delete', 'credit', d.id, d.number); ok(res, d); }));
-api.post('/doc/:id/convert', can('sales', true), wrap((req, res) => { assertInvoiceQuota(1); const d = acc.convertEstimate(id(req), req.user); audit(req, 'convert', 'estimate', id(req), `→ ${d.number}`); ok(res, d); }));
+api.post('/doc/:id/convert', can('sales', true), wrap((req, res) => { assertInvoiceQuota(1); const d = acc.convertEstimate(id(req), req.user); audit(req, 'convert', 'estimate', id(req), `→ ${d.number}`); ok(res, groupSynced(d)); }));
 api.post('/doc/:id/payments', wrap((req, res) => {
   const cur = get('SELECT type FROM docs WHERE id=?', id(req));
   if (!cur) throw new HttpError(404, 'Document not found');
@@ -862,7 +967,7 @@ api.put('/recurring/:id', can('sales', true), wrap((req, res) => {
   audit(req, 'update', 'recurring', cur.id, next.name); ok(res, {});
 }));
 api.delete('/recurring/:id', can('sales', true), wrap((req, res) => { if (!get('SELECT 1 FROM recurring WHERE id=?', id(req))) throw new HttpError(404, 'Recurring item not found'); run('DELETE FROM recurring WHERE id=?', id(req)); audit(req, 'delete', 'recurring', id(req), ''); ok(res, {}); }));
-api.post('/recurring/run', can('sales', true), wrap((req, res) => { const c = acc.runRecurring(today(), req.user); ok(res, { created: c.length, failed: all("SELECT id,name,last_error FROM recurring WHERE active=1 AND last_error!=''") }); }));
+api.post('/recurring/run', can('sales', true), wrap((req, res) => { const c = acc.runRecurring(today(), req.user); for (const d of c) gbill.syncInvoice(d.id); ok(res, { created: c.length, failed: all("SELECT id,name,last_error FROM recurring WHERE active=1 AND last_error!=''") }); }));
 
 
 /* ------------------------------ folha de pagamento ------------------------ */
@@ -883,8 +988,19 @@ const empFields = (b, cur) => {
   return [b.name.trim(), b.email || '', taxid.prepareTaxId(b.tax_id, cur?.tax_id, { strict: true }), b.position || '', b.hire_date, b.pay_basis, rate, b.frequency, b.filing_status, cents(b.credits || 0), cents(b.extra_withholding || 0), pct,
     cents(b.pretax_deduction || 0), cents(b.other_deduction || 0), b.other_deduction_label || '', String(b.address ?? cur?.address ?? '').trim().slice(0, 120), String(b.city ?? cur?.city ?? '').trim().slice(0, 60), st, zip, box12];
 };
+/** Campos da folha completa (só os que vieram): estado onde trabalha, W-4 passos 2 e 4, data de nascimento, I-9 e férias. */
+function saveEmpExtra(eid, b) {
+  const set = (col, v) => run(`UPDATE employees SET ${col}=? WHERE id=?`, v, eid);
+  if ('work_state' in b) { const ws = String(b.work_state || '').trim().toUpperCase(); if (ws && !/^[A-Z]{2}$/.test(ws)) throw bad('State must be the 2-letter abbreviation'); set('work_state', ws); }
+  if ('w4_multiple_jobs' in b) set('w4_multiple_jobs', b.w4_multiple_jobs ? 1 : 0);
+  if ('w4_head_of_household' in b) set('w4_head_of_household', b.w4_head_of_household ? 1 : 0);
+  for (const k of ['w4_other_income', 'w4_deductions']) if (k in b) { const c = cents(b[k] || 0); if (c < 0) throw bad('Amounts cannot be negative'); set(k, c); }
+  for (const k of ['birth_date', 'i9_done_at']) if (k in b) { if (b[k] && !isDate(b[k])) throw bad('Invalid date'); set(k, k === 'birth_date' ? (b[k] || '') : (b[k] || null)); }
+  if ('pto_accrual' in b) { const v = Number(b.pto_accrual || 0); if (!(v >= 0 && v <= 80)) throw bad('Time off per pay run must be between 0 and 80 hours'); set('pto_accrual', v); }
+  if ('pto_balance' in b) { const v = Number(b.pto_balance || 0); if (!(v >= -400 && v <= 2000)) throw bad('Invalid time off balance'); set('pto_balance', Math.round(v * 100) / 100); }
+}
 /** Funcionário para a API: SSN mascarado; conta bancária nunca sai (só "tem conta" e, para o dono, o final). */
-const publicEmp = (req) => (e) => publicBank(taxid.publicTaxId(e), req.user?.role === 'owner');
+const publicEmp = (req) => (e) => { const { portal_token, ...rest } = publicBank(taxid.publicTaxId(e), req.user?.role === 'owner'); return { ...rest, has_portal: !!portal_token }; };
 api.get('/payroll/employees', can('payroll'), wrap((req, res) => ok(res, all('SELECT * FROM employees ORDER BY active DESC, name').map(publicEmp(req)))));
 api.get('/payroll/employees/:id/tax-id', can('payroll'), wrap((req, res) => {
   if (req.user?.role !== 'owner') throw new HttpError(403, 'Only the owner can view full SSN/EIN numbers');
@@ -893,12 +1009,12 @@ api.get('/payroll/employees/:id/tax-id', can('payroll'), wrap((req, res) => {
 }));
 api.post('/payroll/employees', can('payroll', true), wrap((req, res) => {
   const nid = insert('INSERT INTO employees(name,email,tax_id,position,hire_date,pay_basis,pay_rate,frequency,filing_status,credits,extra_withholding,state_pct,pretax_deduction,other_deduction,other_deduction_label,address,city,state,zip,w2_box12_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', ...empFields(req.body));
-  audit(req, 'create', 'employee', nid, req.body.name); billing.syncPayrollSeats().catch((e) => console.error('billing seats', e.message)); ok(res, publicEmp(req)(get('SELECT * FROM employees WHERE id=?', nid)));
+  saveEmpExtra(nid, req.body); audit(req, 'create', 'employee', nid, req.body.name); billing.syncPayrollSeats().catch((e) => console.error('billing seats', e.message)); ok(res, publicEmp(req)(get('SELECT * FROM employees WHERE id=?', nid)));
 }));
 api.put('/payroll/employees/:id', can('payroll', true), wrap((req, res) => {
   const eid = id(req); const curEmp = get('SELECT * FROM employees WHERE id=?', eid); if (!curEmp) throw new HttpError(404, 'Employee not found');
   run('UPDATE employees SET name=?,email=?,tax_id=?,position=?,hire_date=?,pay_basis=?,pay_rate=?,frequency=?,filing_status=?,credits=?,extra_withholding=?,state_pct=?,pretax_deduction=?,other_deduction=?,other_deduction_label=?,address=?,city=?,state=?,zip=?,w2_box12_code=?,active=? WHERE id=?', ...empFields(req.body, curEmp), req.body.active === false ? 0 : 1, eid);
-  audit(req, 'update', 'employee', eid); billing.syncPayrollSeats().catch((e) => console.error('billing seats', e.message)); ok(res, publicEmp(req)(get('SELECT * FROM employees WHERE id=?', eid)));
+  saveEmpExtra(eid, req.body); audit(req, 'update', 'employee', eid); billing.syncPayrollSeats().catch((e) => console.error('billing seats', e.message)); ok(res, publicEmp(req)(get('SELECT * FROM employees WHERE id=?', eid)));
 }));
 api.get('/payroll/runs', can('payroll'), wrap((_req, res) => ok(res, all('SELECT * FROM pay_runs ORDER BY pay_date DESC, id DESC LIMIT 200'))));
 api.get('/payroll/runs/:id', can('payroll'), wrap((req, res) => { const r = pay.loadRun(id(req)); if (!r) throw new HttpError(404, 'Pay run not found'); ok(res, r); }));
@@ -913,7 +1029,25 @@ api.post('/payroll/remit', can('payroll', true), wrap((req, res) => { const r = 
 api.get('/payroll/reports/summary', can('payroll'), wrap((req, res) => { const [f, t] = range(req); ok(res, pay.payrollSummary(f, t)); }));
 api.get('/payroll/reports/941', can('payroll'), wrap((req, res) => ok(res, pay.form941(Number(req.query.year) || new Date().getFullYear(), Number(req.query.quarter) || 1))));
 api.get('/payroll/reports/w2', can('payroll'), wrap((req, res) => ok(res, pay.w2Summary(Number(req.query.year) || new Date().getFullYear()))));
-registerPayrollPlanB(api, { wrap, ok, can, audit, id }); // depósito direto (NACHA), depósitos federais, 941/940, W-2/EFW2, 1099, vigia das tabelas
+registerPayrollPlanB(api, { wrap, ok, can, audit, id });
+/* --------- folha completa: Utah (imposto estadual, seguro-desemprego, aviso de contratação), portal do funcionário e férias --------- */
+const yearQ = (req) => { const y = Number(req.query.year || req.body?.year) || new Date().getFullYear(); if (y < 2000 || y > 2100) throw bad('Invalid year'); return y; };
+api.get('/payroll/utah', can('payroll'), wrap((req, res) => ok(res, utah.overview(yearQ(req)))));
+api.put('/payroll/utah/settings', can('payroll', true), payrollAdmin, wrap((req, res) => { const r = utah.saveUtahSettings(req.body || {}); audit(req, 'update', 'utah_settings', null, ''); ok(res, r); }));
+api.post('/payroll/utah/filed', can('payroll', true), wrap((req, res) => { const r = utah.markFiled(req.body || {}, req.user); audit(req, 'filed', 'utah', null, `${req.body?.kind} ${req.body?.period}`); ok(res, r); }));
+api.delete('/payroll/utah/filed/:kind/:period', can('payroll', true), wrap((req, res) => { utah.unmarkFiled(req.params.kind, req.params.period); audit(req, 'unfiled', 'utah', null, `${req.params.kind} ${req.params.period}`); ok(res, {}); }));
+api.post('/payroll/utah/dws-csv', can('payroll', true), payrollAdmin, wrap((req, res) => {
+  requireReview(req);
+  const y = yearQ(req), q = Number(req.body?.quarter), f = utah.dwsCsv(y, q), name = `utah-dws-wage-list-${y}-Q${q}.csv`;
+  logFile(req, 'ut_dws_csv', `${y}-Q${q}`, name, f.text, f.totals);
+  sendFile(res, name, 'text/csv; charset=utf-8', Buffer.from(f.text, 'utf8'));
+}));
+api.post('/payroll/utah/new-hires/:id', can('payroll', true), wrap((req, res) => { const r = utah.markNewHire(id(req), req.body?.date || today(), req.body?.done !== false); audit(req, 'new_hire_report', 'employee', id(req), req.body?.done === false ? 'undo' : 'reported'); ok(res, r); }));
+api.post('/payroll/employees/:id/portal', can('payroll', true), wrap((req, res) => { const raw = portal.createLink(id(req)); audit(req, 'portal_link', 'employee', id(req), 'created'); ok(res, { token: withSlug(raw) }); }));
+api.delete('/payroll/employees/:id/portal', can('payroll', true), wrap((req, res) => { portal.revokeLink(id(req)); audit(req, 'portal_link', 'employee', id(req), 'revoked'); ok(res, {}); }));
+api.get('/payroll/time-off', can('payroll'), wrap((_req, res) => ok(res, portal.listTimeOff())));
+api.post('/payroll/time-off/:id', can('payroll', true), wrap((req, res) => { const r = portal.decideTimeOff(id(req), req.body?.decision, req.user, { allowNegative: req.body?.allow_negative === true }); audit(req, r.status, 'time_off', r.id, `${r.hours}h`); ok(res, r); }));
+ // depósito direto (NACHA), depósitos federais, 941/940, W-2/EFW2, 1099, vigia das tabelas
 api.get('/reports/1099', can('reports'), requireFeature('contractors_1099'), wrap((req, res) => ok(res, pay.report1099(Number(req.query.year) || new Date().getFullYear()))));
 
 /* ------------------- orçamento, classes, papéis, fechamento -------------------- */
@@ -981,7 +1115,7 @@ api.use('/reports/:name', (req, res, next) => { const f = REPORT_FEATURE[req.par
 api.get('/reports/budget', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.budgetVsActual(f, t)); }));
 api.get('/reports/pnl-class', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.plByClass(f, t)); }));
 api.get('/dashboard', can('reports'), wrap((_req, res) => ok(res, rep.dashboard())));
-api.get('/reports/pnl', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.profitAndLoss(f, t)); }));
+api.get('/reports/pnl', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.profitAndLoss(f, t, req.query.basis === 'cash' ? 'cash' : 'accrual')); }));
 api.get('/reports/balance-sheet', can('reports'), wrap((req, res) => ok(res, rep.balanceSheet(req.query.asof || today()))));
 api.get('/reports/trial-balance', can('reports'), wrap((req, res) => ok(res, rep.trialBalance(req.query.asof || today()))));
 api.get('/reports/cash-flow', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.cashFlow(f, t)); }));
@@ -1001,6 +1135,12 @@ api.get('/export/all.zip', can('users'), twofa.requireFresh, wrap((req, res) => 
 api.get('/ai/status', wrap((_req, res) => ok(res, { ...ai.aiStatus(), enabled: hasFeature('ai_assistant') })));
 api.post('/ai/categorize', can('banking', true), requireFeature('ai_assistant'), wrap(async (req, res) => { const r = await ai.categorizePending(); audit(req, 'ai', 'bank', null, `categorize ${r.suggested}/${r.considered}`); ok(res, { ...r, status: ai.aiStatus() }); }));
 api.post('/ai/collection', can('sales', true), requireFeature('ai_assistant'), wrap(async (req, res) => { const r = await ai.draftCollection(Number(req.body?.doc_id), { tone: req.body?.tone, lang: req.body?.lang }); audit(req, 'ai', 'invoice', Number(req.body?.doc_id), `collection ${r.source}`); ok(res, { ...r, status: ai.aiStatus() }); }));
+// "Pergunte ao Fluxo": responde só com os números das empresas que a pessoa vê (cada pergunta com IA conta 1 uso).
+api.post('/ai/ask', wrap(async (req, res) => {
+  const r = await askMod.ask(String(req.body?.question || '').slice(0, 500), { scope: req.body?.scope, lang: req.body?.lang }, req.user);
+  if (r.source === 'ai' || r.source === 'template') audit(req, 'ai', 'ask', null, `${r.companies} company(ies)`);
+  ok(res, r);
+}));
 api.post('/ai/explain', can('reports'), requireFeature('ai_assistant'), wrap(async (req, res) => { const r = await ai.explainPeriod(req.body?.from, req.body?.to, { lang: req.body?.lang }); ok(res, { ...r, status: ai.aiStatus() }); }));
 // Imposto sobre vendas: alíquotas com nome, estado de origem, limites de obrigação por estado e os dois relatórios.
 api.get('/tax/rates', can('sales'), wrap((_req, res) => ok(res, { rates: stax.listRates(), homeState: stax.homeState(), states: stax.STATES })));
@@ -1014,6 +1154,35 @@ api.get('/reports/tax-jurisdiction', can('reports'), wrap((req, res) => { const 
 api.get('/reports/tax-nexus', can('reports'), wrap((req, res) => ok(res, stax.nexusStatus(req.query.asof && isDate(req.query.asof) ? req.query.asof : today()))));
 api.get('/reports/tax', can('reports'), wrap((req, res) => { const [f, t] = range(req); ok(res, rep.taxSummary(f, t)); }));
 api.get('/reports/inventory', can('reports'), wrap((_req, res) => ok(res, rep.inventoryValuation())));
+// Assistente com lista de tarefas por área: o que o sistema confere sozinho, o que ele faz ao marcar e o que pede confirmação.
+const assistantWrite = (req, res, area) => can(assistant.AREA_MODULE[area] || 'accounting', true)(req, res, (e) => { if (e) throw e; });
+api.get('/assistant', can('reports'), wrap((req, res) => ok(res, assistant.checklist(req.query.period || today().slice(0, 7), req.query.area || null))));
+api.post('/assistant/run', wrap(async (req, res) => {
+  const b = req.body || {};
+  const area = assistant.checklist(b.period || today().slice(0, 7)).items.find((i) => i.key === b.key)?.area;
+  if (!area) throw new HttpError(404, 'Task not found');
+  assistantWrite(req, res, area);
+  const r = await assistant.runTask(b.period || today().slice(0, 7), b.key, { confirm: b.confirm === true }, req.user);
+  if (!r.needsConfirm) audit(req, 'assistant', b.key, null, b.period || '');
+  ok(res, r);
+}));
+api.post('/assistant/tick', wrap((req, res) => {
+  const b = req.body || {};
+  const area = assistant.checklist(b.period || today().slice(0, 7)).items.find((i) => i.key === b.key)?.area;
+  if (!area) throw new HttpError(404, 'Task not found');
+  assistantWrite(req, res, area);
+  ok(res, assistant.tick(b.period || today().slice(0, 7), b.key, !!b.done, req.user));
+}));
+// Pacote do contador: um ZIP com balancete, balanço, resultado (competência e caixa), razão, plano de contas e arquivos para QuickBooks/Xero.
+// O contador convidado (só leitura) também baixa. Fica registrado na auditoria.
+api.get('/accountant/checks', can('reports'), requireFeature('reports_full'), wrap((req, res) => { const [f, t] = range(req); ok(res, accPack.checks(f, t)); }));
+api.get('/accountant/pack.zip', can('reports'), requireFeature('reports_full'), wrap((req, res) => {
+  const [f, t] = range(req);
+  const out = accPack.buildPack(f, t);
+  audit(req, 'export', 'accountant_pack', null, `${f} – ${t}`);
+  res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`); res.setHeader('Cache-Control', 'no-store');
+  res.end(out.buffer);
+}));
 
 // backup completo em JSON (somente proprietário)
 api.get('/export', can('users'), wrap((_req, res) => {
@@ -1103,7 +1272,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   try { bootstrapOwner(); } catch (e) { console.error('bootstrap owner failed:', e.message); } // banco já aberto; antes de aceitar conexões
   try { const n = taxid.sealLegacyTaxIds(); if (n) console.log(`SSN/EIN: ${n} registro(s) antigo(s) em texto puro foram cifrados`); } catch (e) { console.error('SSN/EIN: não foi possível cifrar registros antigos:', e.message); }
   app.listen(port, () => console.log(`Fluxo rodando em http://localhost:${port}`));
-  const tick = () => { const job = () => { try { const n = hasFeature('recurring') ? acc.runRecurring().length : 0; if (n) console.log(`${n} fatura(s) recorrente(s) geradas`); auto.generate(); auto.dailyBackup(); if (hasFeature('payroll')) sendDepositEmails().catch((e) => console.error('deposit emails', e.message)); } catch (e) { console.error(e); } }; return multi() ? tenants.eachTenant(job) : job(); };
+  const tick = () => { const job = () => { try { const made = hasFeature('recurring') ? acc.runRecurring() : []; for (const d of made) gbill.syncInvoice(d.id); gbill.syncAll(); const n = made.length; if (n) console.log(`${n} fatura(s) recorrente(s) geradas`); auto.generate(); auto.dailyBackup(); if (hasFeature('payroll')) sendDepositEmails().catch((e) => console.error('deposit emails', e.message)); } catch (e) { console.error(e); } }; return multi() ? tenants.eachTenant(job) : job(); };
   tick(); setInterval(tick, 60 * 60 * 1000).unref();
   // vigia das tabelas do IRS/SSA: out–jan, uma vez por dia (só avisa; nunca muda número de imposto)
   const watch = () => taxWatcher.scheduledCheck().catch((e) => console.error('tax watcher', e.message));
