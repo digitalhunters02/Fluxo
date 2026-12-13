@@ -26,7 +26,7 @@ import * as ai from './aiAssist.js';
 import { buildExport } from './exportAll.js';
 import * as plaidSvc from './plaid.js';
 import * as billing from './billing.js';
-import { reportLead } from './harborLead.js';
+import { reportLead, marcarUso } from "./harborLead.js";
 import { registerGrowth, registerGrowthPublic } from './growth.js';
 import { createV1Router } from './integrations.js';
 import * as agency from './agencyTemplate.js';
@@ -388,6 +388,10 @@ api.get('/admin-summary', wrap((req, res) => {
 registerGrowthPublic(api, { wrap, ok, publicTenant, withSlug });
 registerAccountantsPublic(api, { wrap, ok, publicTenant, withSlug });
 api.use(requireAuth);
+// Avisa o Harbor que a pessoa abriu uma tela (13/12/2026): e o que separa "nunca entrou" de
+// "entrou e parou" no funil do teste gratis. Roda depois da resposta sair; no maximo uma
+// marcacao por tela por hora. So o e-mail e o nome da tela saem daqui.
+api.use(marcarUso((req) => (req.user && req.user.email) || ""));
 // Contador convidado (papel "cpa"): só leitura, só nas áreas de números. Fora disto nada passa, nem por engano em uma rota nova.
 const CPA_READ = /^\/(me|plan|status|settings|accounts|contacts|items|doc|docs|expenses|journal|ledger|banking|plaid\/(overview|activity|insights)|budgets|classes|close|dashboard|payroll|projects|recurring|reminders|reports|search|tax|time|assets|approvals|ai\/status|email\/status)(\/|$)/;
 const CPA_WRITE = /^\/(logout|me\/password|me\/reauth|me\/2fa\/(setup|enable|disable|recovery))$/; // só a própria conta: sair, senha e 2FA
