@@ -133,6 +133,15 @@ CREATE TABLE IF NOT EXISTS plaid_items (
   id INTEGER PRIMARY KEY, item_id TEXT NOT NULL UNIQUE, access_token_enc TEXT NOT NULL, institution_name TEXT NOT NULL DEFAULT '', institution_id TEXT DEFAULT '',
   cursor TEXT, status TEXT NOT NULL DEFAULT 'ok', error_code TEXT DEFAULT '', last_sync TEXT, demo INTEGER NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- Registro PERMANENTE de cada banco diferente que esta conta ja ligou (pedido do Jadson, 20/12/2026).
+-- Por que existe: o limite do plano contava so o que estava ligado AGORA, e desligar APAGAVA a linha de
+-- plaid_items. Dava para ligar o banco de um cliente, puxar o historico, desligar e ligar o do proximo,
+-- sem fim — e cada ligacao dessas e um item que a Plaid cobra do dono. Aqui a linha nunca sai: voltar a
+-- um banco que a conta ja usou nao gasta vaga nova, mas banco inedito gasta.
+CREATE TABLE IF NOT EXISTS plaid_bank_log (
+  institution_id TEXT PRIMARY KEY, institution_name TEXT NOT NULL DEFAULT '', vezes INTEGER NOT NULL DEFAULT 1,
+  first_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS plaid_accounts (
   id INTEGER PRIMARY KEY, item_id TEXT NOT NULL REFERENCES plaid_items(item_id) ON DELETE CASCADE, account_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, official_name TEXT DEFAULT '',
   mask TEXT DEFAULT '', type TEXT DEFAULT '', subtype TEXT DEFAULT '', balance_current INTEGER, balance_available INTEGER, currency TEXT DEFAULT 'USD',
@@ -288,6 +297,11 @@ export function openDb(file) {
   addColumn('docs', 'approved_by', 'TEXT');
   addColumn('docs', 'approved_at', 'TEXT');
   addColumn('docs', 'approved_total', 'INTEGER');
+  // Quem ja tem banco ligado entra no registro de bancos usados sem gastar vaga: ninguem e barrado pela mudanca.
+  d.exec(`INSERT OR IGNORE INTO plaid_bank_log (institution_id, institution_name, first_at, last_at)
+          SELECT institution_id, MIN(institution_name), MIN(created_at), MAX(created_at)
+            FROM plaid_items WHERE institution_id IS NOT NULL AND institution_id <> ''
+           GROUP BY institution_id`);
   d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_docs_external ON docs(external_id) WHERE external_id IS NOT NULL');
   d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_external ON contacts(external_id) WHERE external_id IS NOT NULL');
   addColumn('journal_entries', 'external_id', 'TEXT');                // lançamento de custódia enviado pelo sistema da agência (reenviar não duplica)

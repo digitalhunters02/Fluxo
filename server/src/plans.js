@@ -40,6 +40,17 @@ export const LIMITS = {
 };
 /** Limite do plano atual; null = sem limite. */
 export const limitFor = (name) => LIMITS[name][currentPlan()] ?? null;
+
+// Quantos bancos DIFERENTES a conta pode estrear na vida: os do plano mais uma folga. A folga existe
+// porque empresa de verdade troca de banco de vez em quando. Quem troca toda semana nao e empresa
+// trocando de banco: e uma conta servindo varios clientes, e cada ligacao dessas a Plaid cobra do dono.
+// Voltar a um banco que a conta JA usou nao gasta vaga. null (plano sem limite) continua sem limite.
+export const FOLGA_BANCOS = Math.max(0, Number(process.env.FLUXO_FOLGA_BANCOS ?? 2));
+export function distinctBankLimit() {
+  const vivos = limitFor('bank_connections');
+  if (vivos === null) return null;
+  return vivos > 0 ? vivos + FOLGA_BANCOS : 0;
+}
 /** Menor plano ACIMA do atual que tem um limite maior (ou sem limite) para `name`; null se o atual já é o maior. Alimenta o selo "Starter" ao lado de "limite atingido". */
 export function nextPlanWithMore(name) {
   const cur = currentPlan(), here = LIMITS[name][cur] ?? null;

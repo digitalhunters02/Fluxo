@@ -5,7 +5,7 @@ import { link as linkTenant } from './tenants.js';
 import { HttpError, today, addDays, isDate, getAccount } from './accounting.js';
 import { encrypt, decrypt } from './secure.js';
 import { importTxns, isBankAccount } from './banking.js';
-import { limitFor } from './plans.js';
+import { limitFor, distinctBankLimit, nextPlanWithMore, ENTERPRISE_EXTRA_COMPANY } from './plans.js';
 
 const bad = (m) => new HttpError(400, m);
 const toCents = (v) => Math.round(Number(v) * 100);
@@ -113,9 +113,38 @@ export async function createLinkToken(user, itemId = null) {
 }
 
 const connectionCount = () => get('SELECT COUNT(*) AS n FROM plaid_items').n;
-function assertCanAddConnection() {
+const bancosDiferentes = () => get('SELECT COUNT(*) AS n FROM plaid_bank_log').n;
+const jaUsou = (instId) => !!(instId && get('SELECT 1 AS x FROM plaid_bank_log WHERE institution_id=?', instId));
+
+/** Registra que este banco foi ligado. A linha NUNCA sai: e ela que impede ligar/desligar sem fim. */
+function anotarBanco(instId, nome) {
+  if (!instId) return;
+  const agora = new Date().toISOString();
+  if (jaUsou(instId)) run('UPDATE plaid_bank_log SET vezes=vezes+1, last_at=?, institution_name=CASE WHEN institution_name=\'\' THEN ? ELSE institution_name END WHERE institution_id=?', agora, nome || '', instId);
+  else insert('INSERT INTO plaid_bank_log(institution_id,institution_name,first_at,last_at) VALUES(?,?,?,?)', instId, nome || '', agora, agora);
+}
+
+// Dois limites, e confundir os dois custa dinheiro. O primeiro e quantos bancos ficam LIGADOS ao mesmo
+// tempo — e o que o cliente ve. O segundo e quantos bancos DIFERENTES a conta estreou na vida: desligar
+// nao devolve essa vaga, porque cada ligacao nova e um item que a Plaid cobra do dono. Religar um banco
+// que a conta ja usou e livre nos dois.
+// A mensagem de limite SEMPRE diz PARA ONDE ir, inclusive em quem já está no plano mais alto: ali o
+// caminho é contratar outra empresa (cada empresa tem o próprio lote de bancos), não um plano que não existe.
+function comoConseguirMais() {
+  const maior = nextPlanWithMore('bank_connections');
+  return maior
+    ? ` Upgrade to the ${maior.charAt(0).toUpperCase() + maior.slice(1)} plan for more.`
+    : ` You are on the highest plan. To get more banks, add another company to your account (US$ ${ENTERPRISE_EXTRA_COMPANY}/month): each company has its own bank limit.`;
+}
+
+function assertCanAddConnection(instId, { soVivos = false } = {}) {
   const limit = limitFor('bank_connections');
-  if (connectionCount() >= limit) throw new HttpError(402, 'Your plan reached its bank connection limit', { feature: 'bank_connections', limit });
+  if (limit !== null && connectionCount() >= limit)
+    throw new HttpError(402, `You reached your limit of ${limit} bank(s) connected at the same time. Disconnect one you no longer use, or raise the limit.${comoConseguirMais()}`, { feature: 'bank_connections', limit, nextPlan: nextPlanWithMore('bank_connections') });
+  if (soVivos) return; // banco de demonstração é falso: não fala com a Plaid e não custa nada
+  const teto = distinctBankLimit();
+  if (teto !== null && !jaUsou(instId) && bancosDiferentes() >= teto)
+    throw new HttpError(402, `You reached your limit: this company has already connected ${bancosDiferentes()} different banks. Reconnecting a bank you have used before is always allowed. To connect a new one, raise the limit.${comoConseguirMais()}`, { feature: 'distinct_banks', limit: teto, used: bancosDiferentes(), nextPlan: nextPlanWithMore('bank_connections') });
 }
 
 function storeItem({ item_id, access_token, institution_name, institution_id, demo }, user) {
@@ -129,7 +158,7 @@ function storeItem({ item_id, access_token, institution_name, institution_id, de
 /** Troca o public_token do Plaid Link por um access_token, guarda a conexão e faz a primeira sincronização. */
 export async function exchangePublicToken({ public_token, institution }, user) {
   if (plaidMode() !== 'live') throw bad('Bank connections are not configured on this server');
-  assertCanAddConnection();
+  assertCanAddConnection(institution?.institution_id);
   if (!public_token) throw bad('Missing bank connection token');
   const ex = await plaid('/item/public_token/exchange', { public_token });
   // O mesmo banco ligado de novo (mesma instituição e mesmas contas): a Plaid cobraria em dobro e os lançamentos viriam
@@ -149,13 +178,14 @@ export async function exchangePublicToken({ public_token, institution }, user) {
     }
   }
   const itemId = storeItem({ item_id: ex.item_id, access_token: ex.access_token, institution_name: institution?.name, institution_id: instId }, user);
+  anotarBanco(instId, institution?.name);
   await syncItem(itemId);
   return connectionView(itemId);
 }
 
 export async function connectDemo(user) {
   if (!demoAllowed()) throw bad('Demo bank is not available');
-  assertCanAddConnection();
+  assertCanAddConnection('ins_demo', { soVivos: true });
   const seed = connectionCount() + 1;
   const itemId = storeItem({ item_id: `demo-item-${seed}-${crypto.randomBytes(3).toString('hex')}`, access_token: `demo-token-${seed}`, institution_name: 'Demo Bank', institution_id: 'ins_demo', demo: true }, user);
   await syncItem(itemId);
