@@ -1,11 +1,13 @@
 // Conexão bancária via Plaid: saldos, histórico, quem pagou, gastos por categoria. Também há um provedor "demo" sem chaves.
 import crypto from 'node:crypto';
 import { all, get, run, insert, tx, getSetting } from './db.js';
-import { link as linkTenant } from './tenants.js';
+import { link as linkTenant, currentSlug } from './tenants.js';
 import { HttpError, today, addDays, isDate, getAccount } from './accounting.js';
 import { encrypt, decrypt } from './secure.js';
 import { importTxns, isBankAccount } from './banking.js';
 import { limitFor, distinctBankLimit, nextPlanWithMore, ENTERPRISE_EXTRA_COMPANY } from './plans.js';
+import { withLock } from './lock.js';
+import * as mailer from './mailer.js';
 
 const bad = (m) => new HttpError(400, m);
 const toCents = (v) => Math.round(Number(v) * 100);
@@ -97,7 +99,15 @@ export async function createLinkToken(user, itemId = null) {
     if (!it) throw new HttpError(404, 'Connection not found');
     body.access_token = decrypt(it.access_token_enc);
     if (it.status === 'new_accounts') body.update = { account_selection_enabled: true }; // deixa a pessoa marcar as contas novas
-  } else body.products = ['transactions'];
+  } else {
+    body.products = ['transactions'];
+    // Confere o teto ANTES de abrir a janela da Plaid. Antes só o exchange conferia: a pessoa
+    // escolhia o banco, digitava a senha, esperava, e só aí ouvia "você atingiu o limite" — e a
+    // conexão já tinha nascido na Plaid (que cobra do dono) para ser desfeita em seguida.
+    // Só o limite de bancos LIGADOS AO MESMO TEMPO: qual banco ela vai escolher, ninguém sabe ainda,
+    // então o teto vitalício continua sendo conferido no exchange, que é onde o banco é conhecido.
+    assertCanAddConnection(null, { soVivos: true });
+  }
   if (env().PLAID_WEBHOOK_URL) body.webhook = env().PLAID_WEBHOOK_URL;
   // Bancos grandes (Chase, Wells Fargo...) entram pelo site do próprio banco (OAuth) e voltam para este endereço. Tem de ser
   // igual ao cadastrado em "Allowed redirect URIs" no painel da Plaid (ex.: https://<site do Fluxo>/connections/banks).
@@ -114,14 +124,26 @@ export async function createLinkToken(user, itemId = null) {
 
 const connectionCount = () => get('SELECT COUNT(*) AS n FROM plaid_items').n;
 const bancosDiferentes = () => get('SELECT COUNT(*) AS n FROM plaid_bank_log').n;
-const jaUsou = (instId) => !!(instId && get('SELECT 1 AS x FROM plaid_bank_log WHERE institution_id=?', instId));
+const jaUsou = (chave) => !!(chave && get('SELECT 1 AS x FROM plaid_bank_log WHERE institution_id=?', chave));
+
+// A chave do registro de bancos usados. O Plaid NEM SEMPRE manda `institution_id` (acontece em
+// banco pequeno e no modo de atualização). Até 24/12/2026, sem ele a linha simplesmente não era
+// gravada: ligar banco sem institution_id não gastava vaga nenhuma, e o limite VITALÍCIO — que
+// existe justamente porque cada ligação nova a Plaid cobra do dono — podia ser furado à vontade.
+// Agora cai no nome normalizado (sem acento, sem pontuação, minúsculo), igual ao Rex.
+const chaveBanco = (instId, nome) => {
+  if (instId) return String(instId);
+  const limpo = String(nome || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  return limpo ? `nome:${limpo}` : null;
+};
 
 /** Registra que este banco foi ligado. A linha NUNCA sai: e ela que impede ligar/desligar sem fim. */
 function anotarBanco(instId, nome) {
-  if (!instId) return;
+  const chave = chaveBanco(instId, nome);
+  if (!chave) return;
   const agora = new Date().toISOString();
-  if (jaUsou(instId)) run('UPDATE plaid_bank_log SET vezes=vezes+1, last_at=?, institution_name=CASE WHEN institution_name=\'\' THEN ? ELSE institution_name END WHERE institution_id=?', agora, nome || '', instId);
-  else insert('INSERT INTO plaid_bank_log(institution_id,institution_name,first_at,last_at) VALUES(?,?,?,?)', instId, nome || '', agora, agora);
+  if (jaUsou(chave)) run('UPDATE plaid_bank_log SET vezes=vezes+1, last_at=?, institution_name=CASE WHEN institution_name=\'\' THEN ? ELSE institution_name END WHERE institution_id=?', agora, nome || '', chave);
+  else insert('INSERT INTO plaid_bank_log(institution_id,institution_name,first_at,last_at) VALUES(?,?,?,?)', chave, nome || '', agora, agora);
 }
 
 // Dois limites, e confundir os dois custa dinheiro. O primeiro e quantos bancos ficam LIGADOS ao mesmo
@@ -137,13 +159,16 @@ function comoConseguirMais() {
     : ` You are on the highest plan. To get more banks, add another company to your account (US$ ${ENTERPRISE_EXTRA_COMPANY}/month): each company has its own bank limit.`;
 }
 
-function assertCanAddConnection(instId, { soVivos = false } = {}) {
+// `soVivos` = conferir só quantos ficam ligados ao mesmo tempo, sem o teto vitalício. Usado em dois
+// casos: no banco de demonstração (é falso, não fala com a Plaid e não custa nada) e na criação do
+// link-token, onde ainda não se sabe QUAL banco a pessoa vai escolher.
+function assertCanAddConnection(instId, { soVivos = false, nome = '' } = {}) {
   const limit = limitFor('bank_connections');
   if (limit !== null && connectionCount() >= limit)
     throw new HttpError(402, `You reached your limit of ${limit} bank(s) connected at the same time. Disconnect one you no longer use, or raise the limit.${comoConseguirMais()}`, { feature: 'bank_connections', limit, nextPlan: nextPlanWithMore('bank_connections') });
-  if (soVivos) return; // banco de demonstração é falso: não fala com a Plaid e não custa nada
+  if (soVivos) return;
   const teto = distinctBankLimit();
-  if (teto !== null && !jaUsou(instId) && bancosDiferentes() >= teto)
+  if (teto !== null && !jaUsou(chaveBanco(instId, nome)) && bancosDiferentes() >= teto)
     throw new HttpError(402, `You reached your limit: this company has already connected ${bancosDiferentes()} different banks. Reconnecting a bank you have used before is always allowed. To connect a new one, raise the limit.${comoConseguirMais()}`, { feature: 'distinct_banks', limit: teto, used: bancosDiferentes(), nextPlan: nextPlanWithMore('bank_connections') });
 }
 
@@ -156,9 +181,17 @@ function storeItem({ item_id, access_token, institution_name, institution_id, de
 }
 
 /** Troca o public_token do Plaid Link por um access_token, guarda a conexão e faz a primeira sincronização. */
-export async function exchangePublicToken({ public_token, institution }, user) {
+// A TRAVA POR EMPRESA (lock.js) cobre a função inteira. Entre conferir o limite e gravar a conexão
+// há duas idas à Plaid (troca do token e leitura das contas), que levam segundos. Dois cliques nesse
+// intervalo — dois aparelhos, ou a pessoa impaciente clicando de novo — passavam os dois na
+// conferência e gravavam DOIS bancos num plano de um. Cada banco a mais é cobrado do dono pela Plaid.
+export async function exchangePublicToken(args, user) {
+  return withLock(currentSlug() || '_unico', () => exchangePublicTokenSemTrava(args, user));
+}
+
+async function exchangePublicTokenSemTrava({ public_token, institution }, user) {
   if (plaidMode() !== 'live') throw bad('Bank connections are not configured on this server');
-  assertCanAddConnection(institution?.institution_id);
+  assertCanAddConnection(institution?.institution_id, { nome: institution?.name });
   if (!public_token) throw bad('Missing bank connection token');
   const ex = await plaid('/item/public_token/exchange', { public_token });
   // O mesmo banco ligado de novo (mesma instituição e mesmas contas): a Plaid cobraria em dobro e os lançamentos viriam
@@ -184,6 +217,10 @@ export async function exchangePublicToken({ public_token, institution }, user) {
 }
 
 export async function connectDemo(user) {
+  return withLock(currentSlug() || '_unico', () => connectDemoSemTrava(user));
+}
+
+async function connectDemoSemTrava(user) {
   if (!demoAllowed()) throw bad('Demo bank is not available');
   assertCanAddConnection('ins_demo', { soVivos: true });
   const seed = connectionCount() + 1;
@@ -239,6 +276,48 @@ export async function syncItem(itemId) {
     else if (e.plaidCode) run("UPDATE plaid_items SET status='error', error_code=? WHERE item_id=?", e.plaidCode, item.item_id);
     throw e;
   }
+}
+
+/* ----------------------- aviso de banco parado (como no Rex) ----------------------- */
+// O Rex já avisava por e-mail quando um banco parava de trazer lançamento; o Fluxo não avisava
+// nada. O cliente só descobria no fim do mês, ao ver que faltava movimento — e aí o histórico que
+// a Plaid guarda já podia ter passado da janela.
+//
+// Dois motivos para avisar: (1) o banco pediu login de novo / deu erro; (2) o banco está "ok" mas
+// não traz nada há DIAS_PARADO dias. No máximo um aviso por banco por dia (coluna alert_last).
+export const DIAS_PARADO = Math.max(1, Number(process.env.FLUXO_DIAS_BANCO_PARADO || 5));
+
+const diasDesde = (iso, agora) => (!iso ? null : Math.floor((agora - Date.parse(iso)) / 86400000));
+
+/** Devolve os bancos que merecem aviso agora (sem mandar nada). Separado para dar para testar. */
+export function bancosParados(agora = Date.now()) {
+  const hoje = new Date(agora).toISOString().slice(0, 10);
+  const fora = [];
+  for (const it of all('SELECT * FROM plaid_items WHERE demo = 0')) {
+    if (it.alert_last === hoje) continue; // já avisou hoje
+    const parado = diasDesde(it.last_sync || it.created_at, agora);
+    const motivo = ['login_required', 'revoked', 'error'].includes(it.status) ? it.status
+      : (parado !== null && parado >= DIAS_PARADO ? 'parado' : null);
+    if (motivo) fora.push({ item: it, motivo, dias: parado ?? 0 });
+  }
+  return fora;
+}
+
+/** Manda o aviso (uma vez por banco por dia). Chamado pelo agendador, por empresa. */
+export async function avisarBancosParados({ para, agora = Date.now() } = {}) {
+  if (!para || !mailer.mailConfigured()) return 0;
+  const hoje = new Date(agora).toISOString().slice(0, 10);
+  const lang = ['en', 'pt', 'es'].includes(getSetting('lang', 'en')) ? getSetting('lang', 'en') : 'en';
+  let enviados = 0;
+  for (const { item, dias } of bancosParados(agora)) {
+    // Marca ANTES de mandar e só conta como enviado se o e-mail sair: a marca evita o envio em
+    // dobro na mesma rodada, e a fila de retentativa (mailer.js) cuida de o aviso chegar.
+    run("UPDATE plaid_items SET alert_last=? WHERE item_id=? AND alert_last <> ?", hoje, item.item_id, hoje);
+    const mail = mailer.bankStaleEmail(lang, { nome: item.institution_name || 'bank', dias });
+    const r = await mailer.sendMailRetry({ to: para, ...mail });
+    if (r.enviado) enviados += 1;
+  }
+  return enviados;
 }
 
 /** Depois do modo de atualização (Reconectar / Adicionar contas): o banco volta a "ok". */

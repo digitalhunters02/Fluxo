@@ -186,6 +186,21 @@ CREATE TABLE IF NOT EXISTS accountant_invites (
   id INTEGER PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL,
   accepted_at TEXT, user_id INTEGER REFERENCES users(id) ON DELETE SET NULL, revoked_at TEXT, invited_by INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- Pareamento por código de 6 dígitos (integrations.js, POST /api/v1/pair). O CRM troca o código
+-- pela chave de escrita; ninguém precisa copiar e colar chave de API na mão. Mesmo desenho do Rex:
+-- o código só vale junto com o e-mail do dono, vale 10 minutos, serve uma vez e 5 erros o queimam.
+CREATE TABLE IF NOT EXISTS pair_codes (
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, code_hash TEXT NOT NULL,
+  label TEXT DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, used_at TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+-- Fila de retentativa de e-mail (mailer.js): aviso que falha não vira só um console.error.
+CREATE TABLE IF NOT EXISTS mail_queue (
+  id TEXT PRIMARY KEY, to_addr TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0, next_try_at TEXT NOT NULL, last_error TEXT DEFAULT '',
+  sent_at TEXT, gave_up_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_mail_queue_pend ON mail_queue(next_try_at) WHERE sent_at IS NULL AND gave_up_at IS NULL;
 CREATE TABLE IF NOT EXISTS api_keys (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, scope TEXT NOT NULL DEFAULT 'write',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_used_at TEXT, revoked INTEGER NOT NULL DEFAULT 0
@@ -333,6 +348,15 @@ export function openDb(file) {
   addColumn('employees', 'portal_created_at', 'TEXT');
   addColumn('pay_run_lines', 'pto_accrued', 'REAL NOT NULL DEFAULT 0');
   addColumn('payroll_remittances', 'deposit_id', 'INTEGER');
+  // Registrar pagamento pela API vira IDEMPOTENTE (24/12/2026): reenviar o mesmo externalId (ou a
+  // mesma referência) devolve o pagamento que já existe em vez de tentar baixar de novo. Antes, uma
+  // retentativa do CRM — que acontece sempre que a resposta se perde no caminho — batia em
+  // "Amount is larger than the open balance" e o operador ficava achando que o sistema quebrou.
+  // O índice ÚNICO é o que garante isso mesmo com dois pedidos ao mesmo tempo.
+  addColumn('payments', 'external_id', 'TEXT');
+  d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_external ON payments(external_id) WHERE external_id IS NOT NULL');
+  // Aviso de banco parado (plaid.js): guarda o dia do último aviso para não mandar e-mail todo dia.
+  addColumn('plaid_items', 'alert_last', "TEXT NOT NULL DEFAULT ''");
   ensurePhotoSchema(d);
   als.run({ db: d }, ensureDefaults);
   return d;

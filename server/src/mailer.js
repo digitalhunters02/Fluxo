@@ -2,6 +2,7 @@
 //   SMTP_HOST (+ SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_SECURE=1)  ou  RESEND_API_KEY.  Remetente: MAIL_FROM.
 // Sem nenhum dos dois, o recurso fica desligado e a tela avisa como proceder.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 
 let override = null;
@@ -39,6 +40,61 @@ export async function sendMail({ to, subject, text, attachments }) {
   throw new Error('No mail provider configured');
 }
 
+/* ------------------------------ fila de retentativa ------------------------------ */
+// Até 24/12/2026, um aviso que falhasse (provedor fora do ar por um minuto) virava um
+// console.error e desaparecia. Quem manda com `sendMailRetry` tem o e-mail guardado na tabela
+// mail_queue e tentado mais 3 vezes, com espera crescente (5 min, 30 min, 2 h).
+//
+// NÃO usar em e-mail com anexo nem em e-mail que a pessoa está esperando na tela: a fila guarda só
+// texto, e quem está olhando a tela prefere ver o erro na hora a receber o e-mail duas horas depois.
+const ESPERA_MIN = [5, 30, 120];
+export const MAX_TENTATIVAS = ESPERA_MIN.length;
+const emMinutos = (min) => new Date(Date.now() + min * 60_000).toISOString();
+
+/** Manda agora; se falhar, guarda na fila e NÃO lança (quem chama é tarefa de fundo). */
+export async function sendMailRetry({ to, subject, text }) {
+  const { insert } = await import('./db.js');
+  try {
+    await sendMail({ to, subject, text });
+    return { enviado: true };
+  } catch (e) {
+    try {
+      insert('INSERT INTO mail_queue(id,to_addr,subject,body,next_try_at,last_error) VALUES(?,?,?,?,?,?)',
+        crypto.randomUUID(), String(to).slice(0, 320), String(subject).slice(0, 300), String(text), emMinutos(ESPERA_MIN[0]), String(e.message).slice(0, 500));
+    } catch (e2) { console.error('mail queue: não consegui nem enfileirar:', e2.message); }
+    console.error(`mail: falhou e foi para a fila ("${subject}" para ${to}):`, e.message);
+    return { enviado: false, naFila: true };
+  }
+}
+
+/** Tenta de novo o que está na fila e já passou da hora. Roda por empresa (ver index.js). */
+export async function processMailQueue() {
+  if (!mailConfigured()) return { enviados: 0, desistiu: 0, pulado: 'sem_provedor' };
+  const { all, run } = await import('./db.js');
+  const agora = new Date().toISOString();
+  const pend = all('SELECT * FROM mail_queue WHERE sent_at IS NULL AND gave_up_at IS NULL AND next_try_at <= ? ORDER BY next_try_at LIMIT 50', agora);
+  let enviados = 0, desistiu = 0;
+  for (const m of pend) {
+    const tentativa = m.attempts + 1;
+    try {
+      await sendMail({ to: m.to_addr, subject: m.subject, text: m.body });
+      run('UPDATE mail_queue SET sent_at=?, attempts=? WHERE id=?', new Date().toISOString(), tentativa, m.id);
+      enviados += 1;
+    } catch (e) {
+      if (tentativa >= MAX_TENTATIVAS) {
+        // Desiste, mas DEIXA A LINHA: é o registro de que um aviso não chegou. Apagar esconderia
+        // exatamente o problema que esta fila existe para mostrar.
+        run('UPDATE mail_queue SET gave_up_at=?, attempts=?, last_error=? WHERE id=?', new Date().toISOString(), tentativa, String(e.message).slice(0, 500), m.id);
+        console.error(`mail: desisti depois de ${tentativa} tentativas ("${m.subject}" para ${m.to_addr}):`, e.message);
+        desistiu += 1;
+      } else {
+        run('UPDATE mail_queue SET attempts=?, next_try_at=?, last_error=? WHERE id=?', tentativa, emMinutos(ESPERA_MIN[tentativa] ?? ESPERA_MIN.at(-1)), String(e.message).slice(0, 500), m.id);
+      }
+    }
+  }
+  return { enviados, desistiu };
+}
+
 const COPY = {
   en: { subject: 'Reset your Fluxo password', body: (link) => `Someone asked to reset the password for your Fluxo account.\n\nOpen this link within 1 hour to choose a new password:\n${link}\n\nIf it was not you, ignore this message. Your password stays the same.` },
   pt: { subject: 'Redefina a sua senha do Fluxo', body: (link) => `Alguém pediu para redefinir a senha da sua conta do Fluxo.\n\nAbra este link em até 1 hora para escolher uma nova senha:\n${link}\n\nSe não foi você, ignore esta mensagem. A sua senha continua a mesma.` },
@@ -66,3 +122,10 @@ const IDLE = {
   es: { subject: 'Su cuenta gratuita de Fluxo se eliminará el {date} si no inicia sesión', body: (co, last, date, url) => `Hola,\n\nLa cuenta gratuita "${co}" de Fluxo no se usa desde ${last}. Para mantener los servidores en orden y proteger sus datos, las cuentas gratuitas sin uso durante 12 meses se eliminan.\n\nSu cuenta se eliminará el ${date}.\n\nPara conservarla, solo inicie sesión antes de esa fecha: ${url}\nPara guardar una copia de sus registros, inicie sesión y use Configuración → Empresa → Descargar todos mis datos (ZIP, con sus registros en CSV).\n\nLos planes de pago nunca se eliminan así. Si ya no necesita la cuenta, puede ignorar este mensaje.` },
 };
 export const idleWarningEmail = (lang, { company, lastUse, deleteOn, url }) => { const c = IDLE[lang] || IDLE.en; return { subject: c.subject.replace('{date}', deleteOn), text: c.body(company, lastUse, deleteOn, url) }; };
+
+const BANK_STALE = {
+  en: { subject: 'A bank stopped bringing transactions into Fluxo', body: (nome, dias) => `Hello,\n\nThe bank "${nome}" has not brought any new transaction into Fluxo for ${dias} day(s).\n\nWhat to do: open Fluxo, go to Banks and check whether that connection is asking you to sign in again (the button says Reconnect). If everything looks fine there, let us know and we will look at the server.\n\nYou get this notice at most once a day, and only while the bank is stuck.` },
+  pt: { subject: 'Um banco parou de trazer lançamentos para o Fluxo', body: (nome, dias) => `Olá,\n\nO banco "${nome}" não traz nenhum lançamento novo para o Fluxo há ${dias} dia(s).\n\nO que fazer: abra o Fluxo, vá em Bancos e veja se essa conexão está pedindo para você entrar de novo (o botão diz Reconectar). Se estiver tudo certo lá, nos avise que olhamos o servidor.\n\nVocê recebe este aviso no máximo uma vez por dia, e só enquanto o banco estiver parado.` },
+  es: { subject: 'Un banco dejó de traer movimientos a Fluxo', body: (nome, dias) => `Hola,\n\nEl banco "${nome}" no trae ningún movimiento nuevo a Fluxo desde hace ${dias} día(s).\n\nQué hacer: abra Fluxo, vaya a Bancos y revise si esa conexión le está pidiendo iniciar sesión de nuevo (el botón dice Reconectar). Si allí está todo bien, avísenos y revisamos el servidor.\n\nRecibe este aviso como máximo una vez al día, y solo mientras el banco esté detenido.` },
+};
+export const bankStaleEmail = (lang, { nome, dias }) => { const c = BANK_STALE[lang] || BANK_STALE.en; return { subject: c.subject, text: c.body(nome, dias) }; };

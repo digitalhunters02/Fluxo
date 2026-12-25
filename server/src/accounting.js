@@ -437,7 +437,7 @@ const linkBankTxn = (txnId, entryId) => { if (txnId) run("UPDATE bank_txns SET s
 
 /* -------------------------------- pagamentos ------------------------------ */
 
-export function addPayment(doc_id, { date, amount, account_id, method = '', ref = '', allowDuplicate, matchBankTxn }, user) {
+export function addPayment(doc_id, { date, amount, account_id, method = '', ref = '', external_id = null, allowDuplicate, matchBankTxn }, user) {
   return tx(() => {
     const d = loadDoc(doc_id);
     if (!d || !isPosted(d) || !['invoice', 'bill'].includes(d.type)) throw bad('This document cannot take payments (issue it first)');
@@ -450,7 +450,9 @@ export function addPayment(doc_id, { date, amount, account_id, method = '', ref 
     const acc = getAccount(account_id);
     if (!['asset', 'liability'].includes(acc.type) || ['ar', 'ap', 'tax'].includes(acc.subtype)) throw bad('Invalid payment account');
     const linkTo = bankDupCheck(account_id, date, d.type === 'invoice' ? amt : -amt, { allowDuplicate, matchBankTxn });
-    const pid = insert('INSERT INTO payments(doc_id,date,amount,account_id,method,ref) VALUES(?,?,?,?,?,?)', doc_id, date, amt, account_id, method, ref);
+    // external_id: a chave de idempotência mandada pelo CRM (índice ÚNICO em db.js). Reenviar o
+    // mesmo pagamento devolve o que já existe em vez de tentar baixar de novo a mesma fatura.
+    const pid = insert('INSERT INTO payments(doc_id,date,amount,account_id,method,ref,external_id) VALUES(?,?,?,?,?,?,?)', doc_id, date, amt, account_id, method, ref, external_id || null);
     const ctrl = sysAccount(d.type === 'invoice' ? 'ar' : 'ap').id;
     const lines = d.type === 'invoice'
       ? [{ account_id, debit: amt }, { account_id: ctrl, credit: amt, contact_id: d.contact_id }]

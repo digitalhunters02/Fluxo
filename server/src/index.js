@@ -3,7 +3,8 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { all, get, run, insert, tx, getSetting, setSetting, applyLanguage, LANGS } from './db.js';
+import { all, get, run, insert, tx, getSetting, setSetting, applyLanguage, LANGS, dataDir } from './db.js';
+import { soUmaInstancia } from './singleton.js';
 import * as tenants from './tenants.js';
 import * as auto from './automations.js';
 import * as admin from './admin.js';
@@ -28,7 +29,7 @@ import * as plaidSvc from './plaid.js';
 import * as billing from './billing.js';
 import { reportLead, marcarUso } from "./harborLead.js";
 import { registerGrowth, registerGrowthPublic } from './growth.js';
-import { createV1Router } from './integrations.js';
+import { createV1Router, createPairRouter, createPairCode } from './integrations.js';
 import * as agency from './agencyTemplate.js';
 import { assertFeature, requireFeature, hasFeature, featureMap, currentPlan, hasAddon, setPlan, limitFor, nextPlanWithMore, realPlan, publicGates, publicCatalog, publicAddons, FEATURES, PLAN_ORDER, PLAN_PRICES, PAYROLL_ADDON_PRICE, ENTERPRISE_FROM, ENTERPRISE_INCLUDED_COMPANIES, ENTERPRISE_EXTRA_COMPANY } from './plans.js';
 import { registerAccountants, registerAccountantsPublic } from './accountants.js';
@@ -400,9 +401,14 @@ api.post('/public/doc/:token/accept', publicTenant, wrap((req, res) => {
   ok(res, { status: 'accepted' });
 }));
 
-// webhooks do Plaid: validados pela assinatura JWT (ES256) quando o servidor tem chaves reais
+// webhooks do Plaid: validados pela assinatura JWT (ES256) quando o servidor tem chaves reais.
+// PLAID_WEBHOOK_VERIFY=0 desliga a conferência, e isso NÃO vale em produção desde 24/12/2026: a
+// variável era um atalho para teste, mas gravada por engano no servidor de verdade ela abriria a
+// rota para qualquer um na internet — dava para disparar sincronização (que a Plaid cobra do dono) e
+// marcar o banco de um cliente como revogado. Em produção a assinatura é obrigatória, ponto.
+const pularAssinaturaPlaid = () => process.env.PLAID_WEBHOOK_VERIFY === '0' && process.env.NODE_ENV !== 'production';
 api.post('/plaid/webhook', wrap(async (req, res) => {
-  if (plaidSvc.plaidConfigured() && process.env.PLAID_WEBHOOK_VERIFY !== '0') await plaidSvc.verifyWebhook(req.rawBody || Buffer.from(''), req.headers['plaid-verification']);
+  if (plaidSvc.plaidConfigured() && !pularAssinaturaPlaid()) await plaidSvc.verifyWebhook(req.rawBody || Buffer.from(''), req.headers['plaid-verification']);
   else if (plaidSvc.plaidMode() !== 'demo') throw new HttpError(404, 'Route not found');
   if (!multi()) return ok(res, await plaidSvc.handleWebhook(req.body || {}));
   const slug = tenants.slugForLink('plaid_item', req.body?.item_id);
@@ -1244,6 +1250,9 @@ api.use('/photo-import', createPhotoImportRouter({
 }));
 
 api.use((req, _res, next) => next(new HttpError(404, 'Route not found')));
+// A troca do código de 6 dígitos por uma chave vem ANTES da API: ela é justamente quem DÁ a chave,
+// então não pode estar atrás do middleware que exige chave.
+app.use('/api/v1/pair', createPairRouter());
 app.use('/api/v1', createV1Router());
 app.use('/api', api);
 
@@ -1272,20 +1281,49 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   try { bootstrapOwner(); } catch (e) { console.error('bootstrap owner failed:', e.message); } // banco já aberto; antes de aceitar conexões
   try { const n = taxid.sealLegacyTaxIds(); if (n) console.log(`SSN/EIN: ${n} registro(s) antigo(s) em texto puro foram cifrados`); } catch (e) { console.error('SSN/EIN: não foi possível cifrar registros antigos:', e.message); }
   app.listen(port, () => console.log(`Fluxo rodando em http://localhost:${port}`));
-  const tick = () => { const job = () => { try { const made = hasFeature('recurring') ? acc.runRecurring() : []; for (const d of made) gbill.syncInvoice(d.id); gbill.syncAll(); const n = made.length; if (n) console.log(`${n} fatura(s) recorrente(s) geradas`); auto.generate(); auto.dailyBackup(); if (hasFeature('payroll')) sendDepositEmails().catch((e) => console.error('deposit emails', e.message)); } catch (e) { console.error(e); } }; return multi() ? tenants.eachTenant(job) : job(); };
-  tick(); setInterval(tick, 60 * 60 * 1000).unref();
-  // vigia das tabelas do IRS/SSA: out–jan, uma vez por dia (só avisa; nunca muda número de imposto)
-  const watch = () => taxWatcher.scheduledCheck().catch((e) => console.error('tax watcher', e.message));
-  setTimeout(watch, 3 * 60 * 1000).unref(); setInterval(watch, 6 * 60 * 60 * 1000).unref();
-  const bankTick = () => { const job = () => (get('SELECT 1 FROM plaid_items LIMIT 1') ? plaidSvc.syncAll().catch((e) => console.error('bank sync', e.message)) : undefined); return multi() ? tenants.eachTenant(job) : job(); };
-  setInterval(bankTick, 60 * 60 * 1000).unref();
-  if (backup.dailyEnabled()) { // backup diário de todos os bancos (.zip em FLUXO_BACKUP_DIR/_platform, guarda os 7 mais novos)
-    const daily = () => { try { const r = backup.runIfDue(); if (r) console.log(`backup: ${path.basename(r.file)} (${r.bytes} bytes)`); } catch (e) { console.error('backup failed:', e.message); } };
-    setTimeout(daily, 2 * 60 * 1000).unref(); setInterval(daily, 60 * 60 * 1000).unref();
+
+  // TUDO o que é periódico fica atrás de UMA trava de instância (singleton.js). Com dois processos,
+  // cada tarefa abaixo acontecia em dobro: fatura recorrente duplicada para o cliente, e-mail de
+  // depósito duplicado, backup duplicado e sincronização de banco duplicada (que a Plaid cobra do
+  // dono). O servidor continua atendendo requisição normalmente mesmo sem a trava.
+  const trava = soUmaInstancia(path.join(dataDir, 'tarefas.lock'));
+  if (!trava.dono) {
+    console.log(`tarefas periódicas DESLIGADAS neste processo: ${trava.motivo}. O app atende requisições normalmente.`);
+  } else {
+    const tick = () => { const job = () => { try { const made = hasFeature('recurring') ? acc.runRecurring() : []; for (const d of made) gbill.syncInvoice(d.id); gbill.syncAll(); const n = made.length; if (n) console.log(`${n} fatura(s) recorrente(s) geradas`); auto.generate(); auto.dailyBackup(); if (hasFeature('payroll')) sendDepositEmails().catch((e) => console.error('deposit emails', e.message)); } catch (e) { console.error(e); } }; return multi() ? tenants.eachTenant(job) : job(); };
+    tick(); setInterval(tick, 60 * 60 * 1000).unref();
+    // vigia das tabelas do IRS/SSA: out–jan, uma vez por dia (só avisa; nunca muda número de imposto)
+    const watch = () => taxWatcher.scheduledCheck().catch((e) => console.error('tax watcher', e.message));
+    setTimeout(watch, 3 * 60 * 1000).unref(); setInterval(watch, 6 * 60 * 60 * 1000).unref();
+    const bankTick = () => { const job = () => (get('SELECT 1 FROM plaid_items LIMIT 1') ? plaidSvc.syncAll().catch((e) => console.error('bank sync', e.message)) : undefined); return multi() ? tenants.eachTenant(job) : job(); };
+    setInterval(bankTick, 60 * 60 * 1000).unref();
+    if (backup.dailyEnabled()) { // backup diário de todos os bancos (.zip em FLUXO_BACKUP_DIR/_platform, guarda os 7 mais novos)
+      const daily = () => { try { const r = backup.runIfDue(); if (r) console.log(`backup: ${path.basename(r.file)} (${r.bytes} bytes)`); } catch (e) { console.error('backup failed:', e.message); } };
+      setTimeout(daily, 2 * 60 * 1000).unref(); setInterval(daily, 60 * 60 * 1000).unref();
+    }
+    if (multi()) { // contas Free paradas há 12 meses: aviso por e-mail, 30 dias de prazo e só então a exclusão (precisa de FLUXO_CLEANUP=1; ver README)
+      const daily = () => cleanup.runDaily().catch((e) => console.error('cleanup', e.message));
+      setTimeout(daily, 5 * 60 * 1000).unref(); setInterval(daily, 6 * 60 * 60 * 1000).unref();
+    }
+    // Fila de retentativa de e-mail (mailer.js): de 5 em 5 minutos, por empresa.
+    const mailTick = () => { const job = () => mailer.processMailQueue().then((r) => { if (r && (r.enviados || r.desistiu)) console.log(`mail: fila ${r.enviados} enviado(s), ${r.desistiu} desistido(s)`); }).catch((e) => console.error('mail queue', e.message)); return multi() ? tenants.eachTenant(job) : job(); };
+    setTimeout(mailTick, 2 * 60 * 1000).unref(); setInterval(mailTick, 5 * 60 * 1000).unref();
+
+    // Aviso de banco parado (plaid.js), uma vez por dia por empresa, para o e-mail do dono da conta.
+    const bancoTick = () => {
+      const job = async () => {
+        const dono = get("SELECT email FROM users WHERE role='owner' AND active=1 AND email<>'' ORDER BY id LIMIT 1")?.email
+          || String(process.env.OWNER_EMAILS || '').split(',')[0].trim();
+        if (dono) await plaidSvc.avisarBancosParados({ para: dono }).catch((e) => console.error('bank alert', e.message));
+      };
+      return multi() ? tenants.eachTenant(job) : job();
+    };
+    setTimeout(bancoTick, 7 * 60 * 1000).unref(); setInterval(bancoTick, 6 * 60 * 60 * 1000).unref();
+
+    startPhotoBilling({ pool: photoPool, getSubscription: photoBilling, envBilling: false, eachTenant: multi() ? tenants.eachTenant : undefined });
   }
-  if (multi()) { // contas Free paradas há 12 meses: aviso por e-mail, 30 dias de prazo e só então a exclusão (precisa de FLUXO_CLEANUP=1; ver README)
-    const daily = () => cleanup.runDaily().catch((e) => console.error('cleanup', e.message));
-    setTimeout(daily, 5 * 60 * 1000).unref(); setInterval(daily, 6 * 60 * 60 * 1000).unref();
+
+  if (!mailer.mailConfigured()) {
+    console.error('AVISO: nenhum provedor de e-mail configurado (SMTP_HOST ou RESEND_API_KEY). Nenhum aviso sai deste servidor: nem redefinir senha, nem banco parado, nem convite de contador.');
   }
-  startPhotoBilling({ pool: photoPool, getSubscription: photoBilling, envBilling: false, eachTenant: multi() ? tenants.eachTenant : undefined });
 }

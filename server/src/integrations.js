@@ -11,6 +11,7 @@ import { hasFeature, currentPlan, limitFor } from './plans.js';
 import { appUrl } from './mailer.js';
 import { assertSafeUrl, deliver, EVENTS, emit } from './events.js';
 import { requireFresh } from './twofa.js';
+import { rateLimitLogin } from './auth.js';
 import { recordTrustEntry, voidTrustEntry, trustSummary, templateApplied } from './agencyTemplate.js';
 
 const { HttpError, today, isDate } = acc;
@@ -35,6 +36,12 @@ export function registerIntegrationAdmin(api, { wrap, ok, can, requireFeature, a
     ok(res, { id: kid, key, prefix: key.slice(0, 18), scope, note: 'Save this key now: it will not be shown again.' });
   }));
   api.delete('/integrations/keys/:id', can('settings', true), requireFresh, feat, wrap((req, res) => { run('UPDATE api_keys SET revoked=1 WHERE id=?', req.params.id); audit(req, 'revoke', 'api_key'); ok(res, {}); }));
+  // Código de 6 dígitos para ligar um CRM sem copiar chave na mão (o CRM troca em POST /api/v1/pair).
+  api.post('/integrations/pair-code', can('settings', true), requireFresh, feat, wrap((req, res) => {
+    const out = createPairCode(req.user.id, req.body?.label);
+    audit(req, 'create', 'pair_code', null, out.expiresAt);
+    ok(res, out);
+  }));
 
   api.get('/integrations/webhooks', can('settings'), feat, wrap((_req, res) => ok(res, {
     webhooks: all('SELECT id,url,events,active,failures,last_status,last_at,created_at FROM webhooks ORDER BY created_at DESC, rowid DESC').map((w) => ({ ...w, events: JSON.parse(w.events || '[]'), active: w.active === 1 })), events: EVENTS })));
@@ -56,6 +63,84 @@ export function registerIntegrationAdmin(api, { wrap, ok, can, requireFeature, a
     ok(res, await deliver(hook, 'webhook.test', { message: 'Test event from Fluxo' }));
   }));
   api.delete('/integrations/webhooks/:id', can('settings', true), feat, wrap((req, res) => { run('DELETE FROM webhooks WHERE id=?', req.params.id); ok(res, {}); }));
+}
+
+/* --------------------- pareamento por código de 6 dígitos (CRM) --------------------- */
+// O dono gera um código em Integrações e digita no CRM junto com o e-mail. O CRM troca o código por
+// uma chave de escrita — ninguém copia e cola chave de API na mão (e chave colada à mão acaba em
+// print de tela, em conversa de WhatsApp e no histórico do terminal).
+//
+// Mesmo desenho do Rex (routes/pair.js), pelos mesmos motivos: 6 dígitos sozinhos seriam
+// adivinháveis entre todas as contas, então o código só vale JUNTO COM O E-MAIL do dono; vale 10
+// minutos; serve UMA vez; e 5 erros o queimam.
+const PAIR_TTL_MIN = 10;
+const PAIR_MAX_WRONG = 5;
+const hashPair = (userId, code) => sha256(`pair:${userId}:${code}`);
+const nomeLimpo = (v) => String(v || '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40);
+
+/** Gera o código para o dono logado. Chamado pela rota autenticada de Integrações. */
+export function createPairCode(userId, label) {
+  if (get("SELECT COUNT(*) AS n FROM pair_codes WHERE user_id=? AND created_at > datetime('now','-1 hour')", userId).n >= 10) {
+    throw new HttpError(429, 'You generated too many codes. Wait a few minutes and try again.');
+  }
+  run('DELETE FROM pair_codes WHERE user_id=? AND used_at IS NULL', userId); // um código por vez
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  const expires = new Date(Date.now() + PAIR_TTL_MIN * 60_000).toISOString();
+  run('INSERT INTO pair_codes(id,user_id,code_hash,label,expires_at) VALUES(?,?,?,?,?)', crypto.randomUUID(), userId, hashPair(userId, code), nomeLimpo(label), expires);
+  return { code, expiresAt: expires, minutes: PAIR_TTL_MIN };
+}
+
+/**
+ * Router da troca pública: POST /api/v1/pair { email, code, name? } -> { key, ... }.
+ * Montado ANTES do router da API, porque este NÃO exige chave (é justamente o que dá a chave).
+ * Num Fluxo multiempresa, o e-mail é o que diz de qual empresa é o código (tenants.slugForEmail).
+ */
+export function createPairRouter() {
+  const r = express.Router();
+  r.post('/', async (req, res, next) => {
+    const recusa = () => res.status(400).json({ error: 'Invalid or expired code. Generate a new one in Fluxo (Integrations) and try again.' });
+    try {
+      // Limitador de tentativas, no mesmo molde do login (auth.js): por IP + e-mail e também só por
+      // IP. Sem isto, 6 dígitos e 5 erros por código ainda deixariam alguém pedir código atrás de
+      // código e ir chutando — o teto por código não é teto por atacante.
+      try {
+        rateLimitLogin(`pair|${req.ip}|${String(req.body?.email || '').trim().toLowerCase()}`);
+        rateLimitLogin(`pair-ip|${req.ip}`);
+      } catch (e) { return res.status(429).json({ error: e.message }); }
+      const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 254);
+      const code = String(req.body?.code || '').replace(/\s/g, '');
+      if (!email || !/^\d{6}$/.test(code)) return recusa();
+
+      const slug = tenants.multiEnabled() ? tenants.slugForEmail(email) : '';
+      if (tenants.multiEnabled()) {
+        if (!slug || !tenants.tenantExists(slug)) return recusa();
+        if (tenants.isSuspended(slug)) return res.status(403).json({ error: 'This account is suspended' });
+      }
+      const dentro = () => {
+        const u = get('SELECT id FROM users WHERE lower(email)=?', email);
+        if (!u) return recusa();
+        const row = get("SELECT * FROM pair_codes WHERE user_id=? AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1", u.id, new Date().toISOString());
+        if (!row || row.attempts >= PAIR_MAX_WRONG) return recusa();
+        const a = Buffer.from(hashPair(u.id, code));
+        const b = Buffer.from(row.code_hash);
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          run('UPDATE pair_codes SET attempts = attempts + 1 WHERE id=?', row.id);
+          return recusa();
+        }
+        if (!hasFeature('api')) return res.status(402).json({ error: 'The API is part of the Advanced plan and up', feature: 'api', required: 'advanced' });
+        if (get('SELECT COUNT(*) AS n FROM api_keys WHERE revoked=0').n >= 10) return res.status(409).json({ error: 'This account already has 10 keys. Revoke one in Integrations and generate a new code.' });
+        // uso único mesmo com dois pedidos ao mesmo tempo: quem perder a corrida vê "inválido"
+        const usou = run('UPDATE pair_codes SET used_at=? WHERE id=? AND used_at IS NULL', new Date().toISOString(), row.id);
+        if (!usou.changes) return recusa();
+        const key = `${PREFIX}${slug}.${crypto.randomBytes(32).toString('base64url')}`;
+        const name = nomeLimpo(req.body?.name) || row.label || 'CRM';
+        run('INSERT INTO api_keys(id,name,prefix,key_hash,scope) VALUES(?,?,?,?,?)', crypto.randomUUID(), name, key.slice(0, 18), sha256(key), 'write');
+        return res.json({ key, prefix: key.slice(0, 18), name, appUrl: appUrl(), product: 'fluxo' });
+      };
+      return tenants.multiEnabled() ? tenants.inTenant(slug, dentro) : dentro();
+    } catch (e) { return next(e); }
+  });
+  return r;
 }
 
 /* ----------------------------------- API pública ----------------------------------- */
@@ -154,11 +239,30 @@ export function createV1Router() {
     if (externalId) run('UPDATE docs SET external_id=? WHERE id=?', externalId, doc.id);
     res.status(201).json({ invoice: docOut(acc.loadDoc(doc.id)) });
   }));
+  // Registrar pagamento é IDEMPOTENTE desde 24/12/2026, por `externalId` (ou, na falta dele, pela
+  // `reference`). O CRM reenvia sempre que a resposta se perde no caminho — e antes a retentativa
+  // batia em "Amount is larger than the open balance", porque o primeiro envio TINHA dado certo. O
+  // operador via "erro" numa fatura que já estava paga e ia baixar à mão, duplicando o recebimento.
   r.post('/invoices/:id/payments', wrap((req, res) => {
     const b = req.body || {};
+    const chave = ext(b.externalId) || ext(b.reference);
+    if (chave) {
+      const ja = get('SELECT doc_id FROM payments WHERE external_id=?', chave);
+      if (ja) return res.status(200).json({ invoice: docOut(acc.loadDoc(ja.doc_id)), duplicate: true });
+    }
     const accountId = b.accountId ? Number(b.accountId) : get("SELECT id FROM accounts WHERE subtype='bank' AND active=1 ORDER BY code LIMIT 1")?.id;
-    const d = acc.addPayment(Number(req.params.id), { date: b.date || today(), amount: Math.round(Number(b.amountCents)), account_id: accountId, method: String(b.method || 'api').slice(0, 30), ref: String(b.reference || '').slice(0, 100) }, null);
-    res.status(201).json({ invoice: docOut(d) });
+    try {
+      const d = acc.addPayment(Number(req.params.id), { date: b.date || today(), amount: Math.round(Number(b.amountCents)), account_id: accountId, method: String(b.method || 'api').slice(0, 30), ref: String(b.reference || '').slice(0, 100), external_id: chave }, null);
+      res.status(201).json({ invoice: docOut(d) });
+    } catch (e) {
+      // Dois envios ao mesmo tempo: o índice único de payments.external_id barra o segundo. Isso é
+      // sucesso, não falha — o pagamento existe, só não foi este pedido que o criou.
+      if (chave && /UNIQUE constraint failed: payments.external_id/i.test(String(e.message))) {
+        const ja = get('SELECT doc_id FROM payments WHERE external_id=?', chave);
+        if (ja) return res.status(200).json({ invoice: docOut(acc.loadDoc(ja.doc_id)), duplicate: true });
+      }
+      throw e;
+    }
   }));
 
   // Custódia (agência de seguros): o sistema da agência manda o prêmio recebido, o repasse à seguradora e a comissão retida.
