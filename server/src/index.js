@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, get, run, insert, tx, getSetting, setSetting, applyLanguage, LANGS, dataDir } from './db.js';
-import { soUmaInstancia } from './singleton.js';
+import { quandoForUnica } from './singleton.js';
 import * as tenants from './tenants.js';
 import * as auto from './automations.js';
 import * as admin from './admin.js';
@@ -1286,10 +1286,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   // cada tarefa abaixo acontecia em dobro: fatura recorrente duplicada para o cliente, e-mail de
   // depósito duplicado, backup duplicado e sincronização de banco duplicada (que a Plaid cobra do
   // dono). O servidor continua atendendo requisição normalmente mesmo sem a trava.
-  const trava = soUmaInstancia(path.join(dataDir, 'tarefas.lock'));
-  if (!trava.dono) {
-    console.log(`tarefas periódicas DESLIGADAS neste processo: ${trava.motivo}. O app atende requisições normalmente.`);
-  } else {
+  // Se outro processo está com ela (o container velho, durante um deploy), este espera a vez.
+  quandoForUnica(path.join(dataDir, 'tarefas.lock'), () => {
     const tick = () => { const job = () => { try { const made = hasFeature('recurring') ? acc.runRecurring() : []; for (const d of made) gbill.syncInvoice(d.id); gbill.syncAll(); const n = made.length; if (n) console.log(`${n} fatura(s) recorrente(s) geradas`); auto.generate(); auto.dailyBackup(); if (hasFeature('payroll')) sendDepositEmails().catch((e) => console.error('deposit emails', e.message)); } catch (e) { console.error(e); } }; return multi() ? tenants.eachTenant(job) : job(); };
     tick(); setInterval(tick, 60 * 60 * 1000).unref();
     // vigia das tabelas do IRS/SSA: out–jan, uma vez por dia (só avisa; nunca muda número de imposto)
@@ -1321,7 +1319,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     setTimeout(bancoTick, 7 * 60 * 1000).unref(); setInterval(bancoTick, 6 * 60 * 60 * 1000).unref();
 
     startPhotoBilling({ pool: photoPool, getSubscription: photoBilling, envBilling: false, eachTenant: multi() ? tenants.eachTenant : undefined });
-  }
+  });
 
   if (!mailer.mailConfigured()) {
     console.error('AVISO: nenhum provedor de e-mail configurado (SMTP_HOST ou RESEND_API_KEY). Nenhum aviso sai deste servidor: nem redefinir senha, nem banco parado, nem convite de contador.');

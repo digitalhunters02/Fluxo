@@ -14,10 +14,16 @@
 // próximo toma a trava. Sem essa parte, um `kill -9` deixaria o Fluxo sem tarefa nenhuma para
 // sempre — e ninguém perceberia, porque o app continuaria respondendo normalmente.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 
 const BATIDA_MS = 5 * 60 * 1000;
 const VELHO_MS = 15 * 60 * 1000;
+const TENTAR_MS = 30 * 1000;
+
+// Quem é o dono, por um código sorteado e não pelo pid: dentro do Docker todo servidor é o pid 1, e
+// comparando pid o container velho e o novo se achavam o MESMO dono.
+const lerDono = (arquivo) => { try { return JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { return {}; } };
 
 /**
  * Tenta pegar a trava. Devolve { dono: true, soltar() } ou { dono: false, motivo }.
@@ -25,7 +31,8 @@ const VELHO_MS = 15 * 60 * 1000;
  */
 export function soUmaInstancia(arquivo, { agora = () => Date.now() } = {}) {
   fs.mkdirSync(path.dirname(arquivo), { recursive: true });
-  const conteudo = () => JSON.stringify({ pid: process.pid, at: new Date(agora()).toISOString() });
+  const id = crypto.randomUUID();
+  const conteudo = () => JSON.stringify({ id, pid: process.pid, at: new Date(agora()).toISOString() });
 
   const tentar = () => {
     try {
@@ -38,18 +45,16 @@ export function soUmaInstancia(arquivo, { agora = () => Date.now() } = {}) {
       if (agora() - st.mtimeMs <= VELHO_MS) return false; // alguém vivo está com ela
       // Trava velha: o dono morreu sem soltar. Substitui por um arquivo novo, de forma atômica, para
       // dois processos não acharem os dois que tomaram.
-      const meu = `${arquivo}.${process.pid}`;
+      const meu = `${arquivo}.${id}`;
       fs.writeFileSync(meu, conteudo(), { mode: 0o600 });
       try { fs.renameSync(meu, arquivo); } catch { fs.rmSync(meu, { force: true }); return false; }
       // Confere que o arquivo que ficou é o MEU (dois processos podem ter renomeado quase juntos).
-      try { return JSON.parse(fs.readFileSync(arquivo, 'utf8')).pid === process.pid; } catch { return false; }
+      return lerDono(arquivo).id === id;
     }
   };
 
   if (!tentar()) {
-    let dono = '?';
-    try { dono = JSON.parse(fs.readFileSync(arquivo, 'utf8')).pid; } catch { /* ilegível */ }
-    return { dono: false, motivo: `outro processo (pid ${dono}) já cuida das tarefas periódicas` };
+    return { dono: false, motivo: `outro processo (pid ${lerDono(arquivo).pid ?? '?'}) já cuida das tarefas periódicas` };
   }
 
   const batida = setInterval(() => {
@@ -61,11 +66,37 @@ export function soUmaInstancia(arquivo, { agora = () => Date.now() } = {}) {
     clearInterval(batida);
     try {
       // Só apaga se ainda for minha: se outro já tomou (trava velha), apagar tiraria a dele.
-      if (JSON.parse(fs.readFileSync(arquivo, 'utf8')).pid === process.pid) fs.rmSync(arquivo, { force: true });
+      if (lerDono(arquivo).id === id) fs.rmSync(arquivo, { force: true });
     } catch { /* já não existe */ }
   };
   process.once('exit', soltar);
   for (const sinal of ['SIGINT', 'SIGTERM']) process.once(sinal, () => { soltar(); process.exit(0); });
 
   return { dono: true, soltar };
+}
+
+/**
+ * Chama `iniciar()` UMA vez, quando este processo virar o dono da trava: já, ou assim que o outro sair.
+ *
+ * Insistir é obrigatório. A troca de versão no Coolify sobe o container NOVO antes de desligar o
+ * velho: o novo sempre encontra a trava ocupada. Tentando só na subida, o velho saía em seguida e
+ * NINGUÉM mais cuidava das tarefas — sem fatura recorrente, sem backup e sem banco até o próximo
+ * reinício, com o app respondendo normalmente.
+ */
+export function quandoForUnica(arquivo, iniciar, { cadaMs = TENTAR_MS } = {}) {
+  let timer = null, avisou = false;
+  const tentar = () => {
+    let trava;
+    try { trava = soUmaInstancia(arquivo); } catch (e) { trava = { dono: false, motivo: e.message }; }
+    if (trava.dono) {
+      if (timer) clearInterval(timer);
+      console.log('tarefas periódicas: LIGADAS neste processo.');
+      iniciar(trava);
+      return;
+    }
+    if (!avisou) { avisou = true; console.log(`tarefas periódicas: esperando a vez (${trava.motivo}). O app atende requisições normalmente.`); }
+    if (!timer) { timer = setInterval(tentar, cadaMs); timer.unref?.(); }
+  };
+  tentar();
+  return { parar: () => { if (timer) clearInterval(timer); } };
 }

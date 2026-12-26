@@ -239,30 +239,34 @@ export function createV1Router() {
     if (externalId) run('UPDATE docs SET external_id=? WHERE id=?', externalId, doc.id);
     res.status(201).json({ invoice: docOut(acc.loadDoc(doc.id)) });
   }));
-  // Registrar pagamento é IDEMPOTENTE desde 24/12/2026, por `externalId` (ou, na falta dele, pela
-  // `reference`). O CRM reenvia sempre que a resposta se perde no caminho — e antes a retentativa
-  // batia em "Amount is larger than the open balance", porque o primeiro envio TINHA dado certo. O
-  // operador via "erro" numa fatura que já estava paga e ia baixar à mão, duplicando o recebimento.
+  // Registrar pagamento é IDEMPOTENTE: o CRM reenvia sempre que a resposta se perde no caminho, e a
+  // retentativa não pode dar erro nem baixar duas vezes. Como se reconhece um reenvio:
+  //  - `externalId`: única na empresa. A mesma chave em OUTRA fatura é engano de quem chama: 409.
+  //  - só `reference`: é texto livre ("Zelle", "Check 1001") e se repete entre faturas e parcelas. Só
+  //    vale como reenvio na MESMA fatura, com o mesmo valor e a mesma data. (Até 25/12/2026 valia
+  //    sozinha: o segundo cliente que pagasse por "Zelle" recebia "duplicate" e o pagamento sumia.)
+  //  - reenvio que virou o dia: se o valor já não cabe no saldo e existe um pagamento igual nessa
+  //    fatura, é o mesmo. Se ainda cabe, é outra parcela; quem quer certeza manda externalId.
+  // Tudo aqui é síncrono: entre conferir e gravar não entra outro pedido.
   r.post('/invoices/:id/payments', wrap((req, res) => {
     const b = req.body || {};
-    const chave = ext(b.externalId) || ext(b.reference);
-    if (chave) {
-      const ja = get('SELECT doc_id FROM payments WHERE external_id=?', chave);
-      if (ja) return res.status(200).json({ invoice: docOut(acc.loadDoc(ja.doc_id)), duplicate: true });
+    const docId = Number(req.params.id);
+    const externalId = ext(b.externalId), ref = String(b.reference || '').slice(0, 100);
+    const amount = Math.round(Number(b.amountCents)), date = b.date || today();
+    const repetido = () => res.status(200).json({ invoice: docOut(acc.loadDoc(docId)), duplicate: true });
+    if (externalId) {
+      const ja = get('SELECT doc_id FROM payments WHERE external_id=?', externalId);
+      if (ja && ja.doc_id !== docId) throw new HttpError(409, 'This externalId was already used for a payment on another invoice');
+      if (ja) return repetido();
+    } else if (ref) {
+      const iguais = all('SELECT date FROM payments WHERE doc_id=? AND ref=? AND amount=?', docId, ref, amount);
+      if (iguais.some((p) => p.date === date)) return repetido();
+      const d = iguais.length ? acc.loadDoc(docId) : null;
+      if (d && amount > d.balance) return repetido();
     }
     const accountId = b.accountId ? Number(b.accountId) : get("SELECT id FROM accounts WHERE subtype='bank' AND active=1 ORDER BY code LIMIT 1")?.id;
-    try {
-      const d = acc.addPayment(Number(req.params.id), { date: b.date || today(), amount: Math.round(Number(b.amountCents)), account_id: accountId, method: String(b.method || 'api').slice(0, 30), ref: String(b.reference || '').slice(0, 100), external_id: chave }, null);
-      res.status(201).json({ invoice: docOut(d) });
-    } catch (e) {
-      // Dois envios ao mesmo tempo: o índice único de payments.external_id barra o segundo. Isso é
-      // sucesso, não falha — o pagamento existe, só não foi este pedido que o criou.
-      if (chave && /UNIQUE constraint failed: payments.external_id/i.test(String(e.message))) {
-        const ja = get('SELECT doc_id FROM payments WHERE external_id=?', chave);
-        if (ja) return res.status(200).json({ invoice: docOut(acc.loadDoc(ja.doc_id)), duplicate: true });
-      }
-      throw e;
-    }
+    const d = acc.addPayment(docId, { date, amount, account_id: accountId, method: String(b.method || 'api').slice(0, 30), ref, external_id: externalId }, null);
+    return res.status(201).json({ invoice: docOut(d) });
   }));
 
   // Custódia (agência de seguros): o sistema da agência manda o prêmio recebido, o repasse à seguradora e a comissão retida.

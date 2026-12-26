@@ -134,6 +134,34 @@ test('2) registrar pagamento é idempotente (externalId e, na falta dele, a refe
   assert.equal(get('SELECT COUNT(*) AS n FROM payments WHERE doc_id=?', id2).n, 1);
 });
 
+test('2b) a mesma referência em outra fatura, ou em outra parcela, é OUTRO pagamento', async () => {
+  const nova = async (ext, cents) => (await v1('/invoices', 'POST', { customerExternalId: 'crm-1', lines: [{ description: 'S', qty: 1, unitPriceCents: cents }], externalId: ext }, chave)).body.invoice.id;
+  const pagar = (id, corpo) => v1(`/invoices/${id}/payments`, 'POST', corpo, chave);
+  const [a, b] = [await nova('ref-a', 30000), await nova('ref-b', 40000)];
+
+  assert.equal((await pagar(a, { amountCents: 30000, reference: 'Zelle' })).status, 201);
+  const outra = await pagar(b, { amountCents: 40000, reference: 'Zelle' });
+  assert.equal(outra.status, 201, `DEFEITO ANTIGO: dava "duplicate" e o pagamento sumia (${JSON.stringify(outra.body)})`);
+  assert.equal(outra.body.invoice.id, b);
+  assert.equal(outra.body.invoice.balanceCents, 0);
+
+  // parcelas: outra data ou outro valor contam; reenvio igual não
+  const c = await nova('ref-c', 90000);
+  const p = { amountCents: 30000, reference: 'Zelle', date: '2026-12-01' };
+  assert.equal((await pagar(c, p)).status, 201);
+  assert.equal((await pagar(c, p)).body.duplicate, true);
+  assert.equal((await pagar(c, { ...p, date: '2026-12-15' })).status, 201);
+  assert.equal((await pagar(c, { ...p, amountCents: 20000 })).status, 201);
+  assert.equal(get('SELECT paid FROM docs WHERE id=?', c).paid, 80000);
+  // reenvio no dia seguinte, com o saldo já menor que o valor: não falha nem baixa de novo
+  const tarde = await pagar(c, { ...p, date: '2026-12-16' });
+  assert.equal(tarde.status, 200, JSON.stringify(tarde.body));
+  assert.equal(get('SELECT paid FROM docs WHERE id=?', c).paid, 80000);
+
+  // externalId repetido em OUTRA fatura: erro claro, nunca um "duplicate" que esconde dinheiro
+  assert.equal((await pagar(c, { amountCents: 10000, externalId: 'pay-1' })).status, 409);
+});
+
 test('3) o teto de bancos é conferido já no link-token, e duas conexões juntas não o furam', async () => {
   // Advanced = 15 bancos; para medir o teto sem ligar 15, aperta o plano para Essentials (2).
   const { setSetting } = await import('../src/db.js');
